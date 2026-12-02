@@ -11,8 +11,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "jose": "^6.1.0",
-    "pg": "^8.16.3",
-    "undici": "^7.30.3"
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
