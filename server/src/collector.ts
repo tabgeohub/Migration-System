@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ensureOrganization, pool } from './db.js'
 import { collectorDir, env } from './env.js'
+import { collectorProcessEnv } from './proxy.js'
 
 // item_details.py reads dependencies for every due item with no time budget; a first
 // full read of a large organization can take most of an hour.
@@ -66,7 +67,7 @@ export async function startCollection(job: Job) {
   // running when the API restarts (tsx watch restarts on every source change).
   const child = spawn(pythonBin(), [path.join(collectorDir, 'run.py')], {
     cwd: collectorDir,
-    env: { ...process.env, DATABASE_URL: env.databaseUrl, PYTHONIOENCODING: 'utf-8' },
+    env: collectorProcessEnv(env.databaseUrl),
     stdio: ['pipe', 'ignore', log],
     detached: true,
     windowsHide: true,
@@ -117,7 +118,7 @@ export function runReport(orgId: string, kind: 'json' | 'xlsx', rowLimit = 500):
   return new Promise((resolve, reject) => {
     const child = spawn(pythonBin(), [path.join(collectorDir, 'report_export.py'), orgId, kind, String(rowLimit)], {
       cwd: collectorDir,
-      env: { ...process.env, DATABASE_URL: env.databaseUrl, PYTHONIOENCODING: 'utf-8' },
+      env: collectorProcessEnv(env.databaseUrl),
       windowsHide: true,
     })
     const chunks: Buffer[] = []

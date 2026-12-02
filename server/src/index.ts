@@ -5,6 +5,7 @@ import { recoverRuns, runReport, startCollection } from './collector.js'
 import { databaseStatus, ensureOrganization, pool, prepareDatabase } from './db.js'
 import { env } from './env.js'
 import { identityStatus, prepareKeycloak } from './keycloak.js'
+import { portalFetch, portalProxyLabel } from './proxy.js'
 
 const app = express()
 app.use(cors({ origin: env.webOrigin }))
@@ -740,7 +741,9 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 })
 
 app.listen(env.port, () => {
+  const proxy = portalProxyLabel()
   console.log(`API listening on http://localhost:${env.port}`)
+  if (proxy) console.log(`Portal requests go through ${proxy}`)
 })
 
 void prepareDatabase().then(recoverRuns).catch(console.error)
@@ -812,9 +815,9 @@ async function generatePortalToken(portalUrl: string, username: string, password
     f: 'json',
   })
 
-  let response: globalThis.Response
+  let response: Awaited<ReturnType<typeof portalFetch>>
   try {
-    response = await fetch(tokenEndpoint(portalUrl), {
+    response = await portalFetch(tokenEndpoint(portalUrl), {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -823,8 +826,9 @@ async function generatePortalToken(portalUrl: string, username: string, password
       body,
       signal: AbortSignal.timeout(10000),
     })
-  } catch {
-    throw new Error('The portal did not respond.')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : ''
+    throw new Error(reason ? `The portal did not respond. ${reason}` : 'The portal did not respond.')
   }
 
   const json = (await response.json().catch(() => null)) as {

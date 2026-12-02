@@ -38,8 +38,9 @@ def connect():
         password = _setting("AGOL_PASSWORD")
         if not username or not password:
             raise RuntimeError("Set AGOL_PROFILE, or AGOL_USERNAME and AGOL_PASSWORD, in .env")
-        url = _setting("AGOL_URL") or "https://www.arcgis.com"
-        gis = GIS(url, username, password)
+        url = portal_base(_setting("AGOL_URL") or "https://www.arcgis.com")
+        verify_cert = os.environ.get("PORTAL_TLS_INSECURE", "").strip().lower() != "true"
+        gis = GIS(url, username, password, referer=url, verify_cert=verify_cert)
 
     if gis.users.me is None:
         raise RuntimeError(
@@ -49,6 +50,23 @@ def connect():
     return gis
 
 
+# Portal home, sharing, and index pages all sit under the same web adaptor.
+def portal_base(url):
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit((url or "").strip())
+    path = parts.path or ""
+    changed = True
+    while changed:
+        changed = False
+        for suffix in ("/index.html", "/sharing/rest/generatetoken", "/sharing/rest", "/sharing", "/home"):
+            if path.lower().endswith(suffix):
+                path = path[: -len(suffix)]
+                changed = True
+                break
+    return urlunsplit((parts.scheme, parts.netloc, path.rstrip("/"), "", ""))
+
+
 # Sign in with credentials passed in by the console, not read from .env.
 def connect_with(url, username, password):
     import warnings
@@ -56,7 +74,11 @@ def connect_with(url, username, password):
     warnings.filterwarnings("ignore")
     from arcgis.gis import GIS
 
-    gis = GIS(url, username, password)
+    portal = portal_base(url)
+    # The API's default referer is the string "http". Portal for ArcGIS turns that
+    # into a 502 from the web adaptor; ArcGIS Online accepts it.
+    verify_cert = os.environ.get("PORTAL_TLS_INSECURE", "").strip().lower() != "true"
+    gis = GIS(portal, username, password, referer=portal, verify_cert=verify_cert)
     if gis.users.me is None:
         raise RuntimeError("Sign-in failed for this portal.")
     return gis
