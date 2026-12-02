@@ -5,7 +5,7 @@ import { recoverRuns, runReport, startCollection } from './collector.js'
 import { databaseStatus, ensureOrganization, pool, prepareDatabase } from './db.js'
 import { env } from './env.js'
 import { identityStatus, prepareKeycloak } from './keycloak.js'
-import { portalFetch, portalProxyLabel } from './proxy.js'
+import { portalFetch, portalProxyLabel, portalTlsInsecure } from './proxy.js'
 
 const app = express()
 app.use(cors({ origin: env.webOrigin }))
@@ -744,6 +744,7 @@ app.listen(env.port, () => {
   const proxy = portalProxyLabel()
   console.log(`API listening on http://localhost:${env.port}`)
   if (proxy) console.log(`Portal requests go through ${proxy}`)
+  if (portalTlsInsecure()) console.log('Portal certificate checks are off.')
 })
 
 void prepareDatabase().then(recoverRuns).catch(console.error)

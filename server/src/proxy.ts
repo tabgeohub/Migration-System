@@ -14,11 +14,21 @@ type PortalInit = {
 
 const proxyUrl = configuredProxy()
 const ca = proxyCa()
+const insecureTls = (process.env.PORTAL_TLS_INSECURE ?? '').trim().toLowerCase() === 'true'
+
+export function portalTlsInsecure() {
+  return insecureTls
+}
 
 export function portalFetch(url: string, init: PortalInit = {}): Promise<Response> {
   const target = new URL(url)
   const body = init.body == null ? '' : String(init.body)
-  if (!proxyUrl) return fetch(url, { method: init.method, headers: init.headers, body, signal: init.signal })
+  if (!proxyUrl) {
+    if (target.protocol === 'http:' || (!insecureTls && !ca)) {
+      return fetch(url, { method: init.method, headers: init.headers, body, signal: init.signal })
+    }
+    return nodeHttps(target, init.method ?? 'GET', headersFor(target, init.headers, body), body, init.signal)
+  }
   const proxy = new URL(proxyUrl)
   if (target.protocol === 'https:' || proxy.protocol === 'https:') {
     return tunneledRequest(proxy, target, init.method ?? 'GET', headersFor(target, init.headers, body), body, init.signal)
@@ -90,6 +100,7 @@ function tunneledRequest(
         socket,
         servername: target.hostname,
         host: target.hostname,
+        rejectUnauthorized: !insecureTls,
         ...(ca ? { ca } : {}),
       })
       secure.once('secureConnect', () => {
@@ -99,6 +110,33 @@ function tunneledRequest(
     })
     connect.once('error', reject)
     connect.end()
+  })
+}
+
+function nodeHttps(
+  target: URL,
+  method: string,
+  headers: Record<string, string>,
+  body: string,
+  signal?: AbortSignal,
+) {
+  return new Promise<Response>((resolve, reject) => {
+    const request = https.request(
+      {
+        hostname: target.hostname,
+        port: target.port || 443,
+        servername: target.hostname,
+        method,
+        path: `${target.pathname}${target.search}` || '/',
+        headers,
+        rejectUnauthorized: !insecureTls,
+        ...(ca ? { ca } : {}),
+        signal,
+      },
+      (response) => collectResponse(response).then(resolve, reject),
+    )
+    request.once('error', reject)
+    request.end(body)
   })
 }
 
