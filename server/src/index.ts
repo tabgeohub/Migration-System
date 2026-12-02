@@ -796,6 +796,7 @@ function tokenEndpoint(portalUrl: string) {
   const url = new URL(portalUrl)
   const path = url.pathname
     .replace(/\/+$/, '')
+    .replace(/\/index\.html$/i, '')
     .replace(/\/sharing\/rest\/generateToken$/i, '')
     .replace(/\/sharing\/rest$/i, '')
     .replace(/\/sharing$/i, '')
@@ -807,11 +808,14 @@ function tokenEndpoint(portalUrl: string) {
 }
 
 async function generatePortalToken(portalUrl: string, username: string, password: string) {
+  // Portal for ArcGIS returns 502 when the token referer is the console origin.
+  // The token has to be issued for the portal address itself.
+  const referer = tokenEndpoint(portalUrl).replace(/\/sharing\/rest\/generateToken$/i, '')
   const body = new URLSearchParams({
     username,
     password,
     client: 'referer',
-    referer: env.webOrigin,
+    referer,
     expiration: '60',
     f: 'json',
   })
@@ -823,6 +827,7 @@ async function generatePortalToken(portalUrl: string, username: string, password
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: referer,
       },
       body,
       signal: AbortSignal.timeout(10000),

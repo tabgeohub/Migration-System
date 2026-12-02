@@ -76,17 +76,96 @@ def open_gis(url, username, password):
     proxy = _proxy()
     if not verify_cert:
         _disable_tls_verification()
+    if proxy:
+        log(f"portal requests go through {_proxy_label(proxy['https'])}")
+
+    # Ask the portal for a token directly. The Python API's own sign-in sends the
+    # referer "http", and Portal for ArcGIS answers that with a 502.
+    token_error = None
+    token = None
+    try:
+        token = _token(url, username, password, proxy, verify_cert)
+    except Exception as exc:
+        token_error = exc
+
+    gis = _gis(GIS, url, username, password, proxy, verify_cert, None)
+    _prepare_session(gis, url, proxy, verify_cert)
+    if getattr(getattr(gis, "users", None), "me", None) is None and token:
+        gis = _gis(GIS, url, username, password, proxy, verify_cert, token)
+        _prepare_session(gis, url, proxy, verify_cert)
+    if getattr(getattr(gis, "users", None), "me", None) is None and token_error:
+        raise token_error
+    return gis
+
+
+def _gis(GIS, url, username, password, proxy, verify_cert, token):
     kwargs = {"referer": url, "verify_cert": verify_cert}
     if proxy:
         kwargs["proxy"] = proxy
-        log(f"portal requests go through {_proxy_label(proxy['https'])}")
+    if token:
+        kwargs["token"] = token
+        args = (url,)
+    else:
+        args = (url, username, password)
     try:
-        return GIS(url, username, password, **kwargs)
+        return GIS(*args, **kwargs)
     except TypeError:
         kwargs.pop("proxy", None)
-        gis = GIS(url, username, password, **kwargs)
-        _install_proxy(gis, proxy)
-        return gis
+        return GIS(*args, **kwargs)
+
+
+def _token(url, username, password, proxy, verify_cert):
+    import requests
+
+    response = requests.post(
+        f"{url.rstrip('/')}/sharing/rest/generateToken",
+        data={
+            "username": username,
+            "password": password,
+            "client": "referer",
+            "referer": url,
+            "expiration": "1440",
+            "f": "json",
+        },
+        headers={"Referer": url, "Accept": "application/json"},
+        proxies=proxy,
+        verify=verify_cert,
+        timeout=60,
+    )
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    token = payload.get("token") if isinstance(payload, dict) else None
+    if response.ok and token:
+        return token
+    detail = ""
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        error = payload["error"]
+        parts = [error.get("message") or "", *(error.get("details") or [])]
+        detail = " ".join(part for part in parts if part)
+    raise RuntimeError(detail or f"Could not sign in to this portal ({response.status_code}).")
+
+
+def _prepare_session(gis, url, proxy, verify_cert):
+    owners = [getattr(gis, "_con", None)]
+    portal = getattr(gis, "_portal", None)
+    if portal is not None:
+        owners.append(getattr(portal, "con", None))
+    for owner in owners:
+        if owner is None:
+            continue
+        if hasattr(owner, "_referer"):
+            owner._referer = url
+        session = getattr(owner, "_session", None)
+        if session is None:
+            continue
+        session.headers["Referer"] = url
+        if not verify_cert:
+            session.verify = False
+        if proxy:
+            session.proxies.update(proxy)
+            session.trust_env = True
 
 
 def _proxy():
@@ -105,15 +184,6 @@ def _proxy_label(url):
     if not parts.hostname:
         return "the configured proxy"
     return parts.hostname if parts.port is None else f"{parts.hostname}:{parts.port}"
-
-
-def _install_proxy(gis, proxy):
-    if not proxy:
-        return
-    con = getattr(gis, "_con", None)
-    session = getattr(con, "_session", None) if con is not None else None
-    if session is not None:
-        session.proxies.update(proxy)
 
 
 def _disable_tls_verification():
