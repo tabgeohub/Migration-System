@@ -39,8 +39,7 @@ def connect():
         if not username or not password:
             raise RuntimeError("Set AGOL_PROFILE, or AGOL_USERNAME and AGOL_PASSWORD, in .env")
         url = portal_base(_setting("AGOL_URL") or "https://www.arcgis.com")
-        verify_cert = os.environ.get("PORTAL_TLS_INSECURE", "").strip().lower() != "true"
-        gis = GIS(url, username, password, referer=url, verify_cert=verify_cert)
+        gis = open_gis(url, username, password)
 
     if gis.users.me is None:
         raise RuntimeError(
@@ -67,18 +66,90 @@ def portal_base(url):
     return urlunsplit((parts.scheme, parts.netloc, path.rstrip("/"), "", ""))
 
 
+# The ArcGIS Python API does not use HTTPS_PROXY unless proxy= is passed.
+# With a proxy, verify_cert=False still checks the portal certificate unless
+# the requests adapter is told to stop.
+def open_gis(url, username, password):
+    from arcgis.gis import GIS
+
+    verify_cert = os.environ.get("PORTAL_TLS_INSECURE", "").strip().lower() != "true"
+    proxy = _proxy()
+    if not verify_cert:
+        _disable_tls_verification()
+    kwargs = {"referer": url, "verify_cert": verify_cert}
+    if proxy:
+        kwargs["proxy"] = proxy
+        log(f"portal requests go through {_proxy_label(proxy['https'])}")
+    try:
+        return GIS(url, username, password, **kwargs)
+    except TypeError:
+        kwargs.pop("proxy", None)
+        gis = GIS(url, username, password, **kwargs)
+        _install_proxy(gis, proxy)
+        return gis
+
+
+def _proxy():
+    https = _setting("HTTPS_PROXY") or _setting("https_proxy")
+    http = _setting("HTTP_PROXY") or _setting("http_proxy")
+    chosen = https or http
+    if not chosen:
+        return None
+    return {"http": http or chosen, "https": https or chosen}
+
+
+def _proxy_label(url):
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    if not parts.hostname:
+        return "the configured proxy"
+    return parts.hostname if parts.port is None else f"{parts.hostname}:{parts.port}"
+
+
+def _install_proxy(gis, proxy):
+    if not proxy:
+        return
+    con = getattr(gis, "_con", None)
+    session = getattr(con, "_session", None) if con is not None else None
+    if session is not None:
+        session.proxies.update(proxy)
+
+
+def _disable_tls_verification():
+    import ssl
+
+    from requests.adapters import HTTPAdapter
+
+    ssl._create_default_https_context = ssl._create_unverified_context
+    try:
+        import urllib3
+
+        urllib3.disable_warnings()
+    except Exception:
+        pass
+    if getattr(HTTPAdapter, "_portal_tls_patched", False):
+        return
+
+    original = HTTPAdapter.cert_verify
+
+    def cert_verify(self, conn, url, verify, cert):
+        return original(self, conn, url, False, cert)
+
+    HTTPAdapter.cert_verify = cert_verify
+    HTTPAdapter._portal_tls_patched = True
+
+
 # Sign in with credentials passed in by the console, not read from .env.
 def connect_with(url, username, password):
     import warnings
 
     warnings.filterwarnings("ignore")
-    from arcgis.gis import GIS
 
     portal = portal_base(url)
     # The API's default referer is the string "http". Portal for ArcGIS turns that
     # into a 502 from the web adaptor; ArcGIS Online accepts it.
-    verify_cert = os.environ.get("PORTAL_TLS_INSECURE", "").strip().lower() != "true"
-    gis = GIS(portal, username, password, referer=portal, verify_cert=verify_cert)
+    gis = open_gis(portal, username, password)
     if gis.users.me is None:
         raise RuntimeError("Sign-in failed for this portal.")
     return gis
