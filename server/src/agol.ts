@@ -1,5 +1,3 @@
-import { portalFetch } from './proxy.js'
-
 export class ExpiredTokenError extends Error {}
 
 export type LiveItem = {
@@ -45,63 +43,11 @@ export function sharingRest(portalUrl: string) {
   const url = new URL(portalUrl)
   const path = url.pathname
     .replace(/\/+$/, '')
-    .replace(/\/index\.html$/i, '')
     .replace(/\/sharing\/rest\/generateToken$/i, '')
     .replace(/\/sharing\/rest$/i, '')
     .replace(/\/sharing$/i, '')
     .replace(/\/home$/i, '')
   return `${url.origin}${path}/sharing/rest`
-}
-
-export function portalReferer(portalUrl: string) {
-  return sharingRest(portalUrl).replace(/\/sharing\/rest$/, '')
-}
-
-export type PortalToken = { token: string; expiresAt: number }
-
-export async function generatePortalToken(
-  portalUrl: string,
-  username: string,
-  password: string,
-): Promise<PortalToken> {
-  const referer = portalReferer(portalUrl)
-  const body = new URLSearchParams({
-    username,
-    password,
-    client: 'referer',
-    referer,
-    expiration: '60',
-    f: 'json',
-  })
-  let response: Response
-  try {
-    response = await portalFetch(`${sharingRest(portalUrl)}/generateToken`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: referer,
-      },
-      body,
-      signal: AbortSignal.timeout(10000),
-    })
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : ''
-    throw new Error(reason ? `The portal did not respond. ${reason}` : 'The portal did not respond.')
-  }
-  const json = (await response.json().catch(() => null)) as {
-    token?: string
-    expires?: number
-    error?: { message?: string; details?: string[] }
-  } | null
-  const detail = json?.error?.details?.filter(Boolean).join(' ')
-  if (!response.ok || !json?.token) {
-    throw new Error(detail || json?.error?.message || 'Could not connect to this portal.')
-  }
-  return {
-    token: json.token,
-    expiresAt: typeof json.expires === 'number' ? json.expires : Date.now() + 60 * 60 * 1000,
-  }
 }
 
 export function canAdminDelete(privileges: string[]) {
@@ -502,41 +448,16 @@ function isExpiredToken(code: unknown) {
   return code === 498 || code === 499
 }
 
-function headerRecord(headers: HeadersInit | undefined) {
-  const out: Record<string, string> = { Accept: 'application/json' }
-  if (!headers) return out
-  if (headers instanceof Headers) {
-    headers.forEach((value, key) => {
-      out[key] = value
-    })
-    return out
-  }
-  if (Array.isArray(headers)) {
-    for (const [key, value] of headers) out[key] = value
-    return out
-  }
-  for (const [key, value] of Object.entries(headers)) {
-    if (typeof value === 'string') out[key] = value
-  }
-  return out
-}
-
 async function portalJson(url: string, init?: RequestInit, timeoutMs = 15000) {
-  const body = init?.body
-  if (body != null && typeof body !== 'string' && !(body instanceof URLSearchParams)) {
-    throw new Error('Unsupported portal request body.')
-  }
   let response: Response
   try {
-    response = await portalFetch(url, {
-      method: init?.method,
-      headers: headerRecord(init?.headers),
-      ...(body != null ? { body } : {}),
+    response = await fetch(url, {
+      ...init,
       signal: AbortSignal.timeout(timeoutMs),
+      headers: { Accept: 'application/json', ...init?.headers },
     })
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : ''
-    throw new Error(reason ? `The portal did not respond. ${reason}` : 'The portal did not respond.')
+  } catch {
+    throw new Error('The portal did not respond.')
   }
   const json = await response.json().catch(() => {
     throw new Error('The portal returned an invalid response.')

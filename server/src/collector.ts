@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ensureOrganization, pool } from './db.js'
 import { collectorDir, env } from './env.js'
-import { collectorProcessEnv } from './proxy.js'
 
 // item_details.py reads dependencies for every due item with no time budget; a first
 // full read of a large organization can take most of an hour.
@@ -67,7 +66,7 @@ export async function startCollection(job: Job) {
   // running when the API restarts (tsx watch restarts on every source change).
   const child = spawn(pythonBin(), [path.join(collectorDir, 'run.py')], {
     cwd: collectorDir,
-    env: collectorProcessEnv(env.databaseUrl),
+    env: { ...process.env, DATABASE_URL: env.databaseUrl, PYTHONIOENCODING: 'utf-8' },
     stdio: ['pipe', 'ignore', log],
     detached: true,
     windowsHide: true,
@@ -114,79 +113,11 @@ export async function startCollection(job: Job) {
   return runId
 }
 
-const userOperations = new Set([
-  'get_user_inventory',
-  'create_user',
-  'update_user',
-  'delete_user',
-  'enable_user',
-  'disable_user',
-])
-
-export function runUserOperation(job: {
-  portalUrl: string
-  username: string
-  password: string
-  operation: string
-  args: Record<string, unknown>
-}): Promise<unknown> {
-  if (!userOperations.has(job.operation)) {
-    return Promise.reject(new Error('Unknown user operation.'))
-  }
-  return new Promise((resolve, reject) => {
-    const child = spawn(pythonBin(), [path.join(collectorDir, 'user_ops.py')], {
-      cwd: collectorDir,
-      env: collectorProcessEnv(env.databaseUrl),
-      windowsHide: true,
-    })
-    const chunks: Buffer[] = []
-    let stderr = ''
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString()).slice(-2000)
-    })
-    const timer = setTimeout(() => child.kill(), 180_000)
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      const text = Buffer.concat(chunks).toString('utf8').trim()
-      let parsed: unknown = null
-      if (text) {
-        try {
-          parsed = JSON.parse(text)
-        } catch {
-          parsed = null
-        }
-      }
-      if (code === 0) {
-        resolve(parsed ?? {})
-        return
-      }
-      const message = parsed && typeof parsed === 'object' && 'error' in parsed &&
-        typeof (parsed as { error?: unknown }).error === 'string'
-        ? (parsed as { error: string }).error
-        : stderr.trim().split('\n').pop() || `User operation exited with code ${code}.`
-      reject(new Error(message))
-    })
-    child.stdin?.on('error', () => {})
-    child.stdin?.end(JSON.stringify({
-      portal_url: job.portalUrl,
-      username: job.username,
-      password: job.password,
-      operation: job.operation,
-      args: job.args,
-    }))
-  })
-}
-
 export function runReport(orgId: string, kind: 'json' | 'xlsx', rowLimit = 500): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(pythonBin(), [path.join(collectorDir, 'report_export.py'), orgId, kind, String(rowLimit)], {
       cwd: collectorDir,
-      env: collectorProcessEnv(env.databaseUrl),
+      env: { ...process.env, DATABASE_URL: env.databaseUrl, PYTHONIOENCODING: 'utf-8' },
       windowsHide: true,
     })
     const chunks: Buffer[] = []
