@@ -26,6 +26,101 @@ def _setting(name):
     return os.environ.get(name, "").strip() or None
 
 
+# Portal address the token is issued for. A bare "http" referer makes Enterprise return 502.
+def _portal_base(url):
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit((url or "").strip())
+    path = parts.path or ""
+    for suffix in (
+        "/sharing/rest/generatetoken",
+        "/sharing/rest",
+        "/sharing",
+        "/home",
+        "/index.html",
+    ):
+        if path.lower().endswith(suffix):
+            path = path[: -len(suffix)]
+    return urlunsplit((parts.scheme, parts.netloc, path.rstrip("/"), "", ""))
+
+
+# The same proxy URL for both keys. The ArcGIS client does not read HTTPS_PROXY itself.
+def _proxy_map():
+    proxy = (
+        _setting("HTTPS_PROXY")
+        or _setting("HTTP_PROXY")
+        or _setting("https_proxy")
+        or _setting("http_proxy")
+    )
+    if not proxy:
+        return None
+    return {"http": proxy, "https": proxy}
+
+
+# Keep the portal referer on the token call, and skip certificate checks when asked.
+def _prepare_portal_transport(base):
+    import requests
+    from requests.adapters import HTTPAdapter
+
+    if (_setting("PORTAL_TLS_INSECURE") or "").lower() == "true":
+        def cert_verify(self, conn, url, verify, cert):
+            conn.cert_reqs = "CERT_NONE"
+            conn.ca_certs = None
+
+        HTTPAdapter.cert_verify = cert_verify
+
+    if getattr(requests.Session.request, "_portal_referer", False):
+        return
+    original = requests.Session.request
+
+    def request(self, method, url, **kwargs):
+        headers = dict(kwargs.get("headers") or {})
+        headers.setdefault("Referer", base)
+        kwargs["headers"] = headers
+        data = kwargs.get("data")
+        if isinstance(data, dict) and "generatetoken" in str(url).lower():
+            data = dict(data)
+            data["client"] = "referer"
+            data["referer"] = base
+            kwargs["data"] = data
+        return original(self, method, url, **kwargs)
+
+    request._portal_referer = True
+    requests.Session.request = request
+
+
+# Sign in through the same proxy and certificate settings as the API.
+def _open_gis(url, username, password):
+    import inspect
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    from arcgis.gis import GIS
+
+    base = _portal_base(url)
+    _prepare_portal_transport(base)
+    kwargs = {}
+    parameters = inspect.signature(GIS.__init__).parameters
+    if "verify_cert" in parameters:
+        kwargs["verify_cert"] = (_setting("PORTAL_TLS_INSECURE") or "").lower() != "true"
+    proxy = _proxy_map()
+    if proxy and "proxy" in parameters:
+        kwargs["proxy"] = proxy
+    if "referer" in parameters:
+        kwargs["referer"] = base
+    gis = GIS(url, username, password, **kwargs)
+    connection = getattr(gis, "_con", None)
+    if connection is not None:
+        try:
+            connection._referer = base
+        except Exception:
+            pass
+        session = getattr(connection, "_session", None)
+        if session is not None:
+            session.headers["Referer"] = base
+    return gis
+
+
 # Sign in with the saved profile, or with a username and password.
 def connect():
     _load_env()
@@ -43,7 +138,7 @@ def connect():
         if not username or not password:
             raise RuntimeError("Set AGOL_PROFILE, or AGOL_USERNAME and AGOL_PASSWORD, in .env")
         url = _setting("AGOL_URL") or "https://www.arcgis.com"
-        gis = GIS(url, username, password)
+        gis = _open_gis(url, username, password)
 
     if gis.users.me is None:
         raise RuntimeError(
@@ -59,10 +154,9 @@ def connect_with(url, username, password):
 
     warnings.filterwarnings("ignore")
     from arcgis.auth._error import ArcGISLoginError
-    from arcgis.gis import GIS
 
     try:
-        gis = GIS(url, username, password)
+        gis = _open_gis(url, username, password)
     except ArcGISLoginError as exc:
         raise ArcGISAuthenticationError("Sign-in failed for this portal.") from exc
     except ValueError as exc:

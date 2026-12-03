@@ -139,6 +139,8 @@ export type ContentRow = {
   item_id: string
   title: string
   type: string
+  description: string | null
+  snippet: string | null
   owner_username: string | null
   access: string | null
   modified_at: string | null
@@ -156,6 +158,8 @@ export type ContentRow = {
   tags: string[] | null
   type_keywords: string[] | null
   portal_url: string
+  arcgis_username: string | null
+  arcgis_is_admin: boolean | null
 }
 
 export type DependencyItem = {

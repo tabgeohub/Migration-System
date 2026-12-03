@@ -5,7 +5,10 @@ import { StatusPill } from '../components/ui'
 import { blank, formatWhen } from '../format'
 import type { ActivityRow, ConnectionRow, ContentRow, GroupRow, JobRow, UserRow } from '../types'
 import { DependencyDialog } from './DependencyDialog'
+import { DeleteConfirmationDialog, type DeleteAccess } from './DeleteConfirmationDialog'
+import { EditItemDialog } from './EditItemDialog'
 import { RecordPage } from './RecordPage'
+import { UserActionDialog, UserViewButton, type UserActionMode } from './UserActionDialog'
 
 const userFilters = [
   { status: '', label: 'All users' },
@@ -112,31 +115,64 @@ function useFilter(path: string, filters: Filter[], sorts?: Filter[]) {
 
 export function UsersOverview() {
   const { active, path, bar } = useFilter('/users', userFilters)
+  const [params] = useSearchParams()
+  const [action, setAction] = useState<{ mode: UserActionMode; user?: UserRow } | null>(null)
   return (
     <RecordPage<UserRow>
       title={active.status ? `Users Overview · ${active.label}` : 'Users Overview'}
-      description="Accounts this console knows about. They show up here after a connection is read."
+      description="Accounts this console knows about. View opens the recorded account. Edit, delete, and disable run in the portal and ask for the saved account password."
       path={path}
       singular="user"
       plural="users"
       empty={active.status ? 'No users match this filter.' : 'No users recorded yet.'}
-      banner={() => bar}
+      actions={
+        <button
+          type="button"
+          onClick={() => setAction({ mode: 'add' })}
+          className="shrink-0 rounded-lg bg-teal px-4 py-2 text-sm font-medium text-white transition hover:bg-teal/90"
+        >
+          Add user
+        </button>
+      }
+      banner={(reload) => (
+        <>
+          {bar}
+          {action && (
+            <UserActionDialog
+              mode={action.mode}
+              user={action.user}
+              portalUrl={action.user?.portal_url || params.get('portal') || ''}
+              onClose={() => setAction(null)}
+              onChanged={reload}
+            />
+          )}
+        </>
+      )}
       searchPlaceholder="Search id, username, email…"
       searchText={(row) => [row.id, row.username, row.email]}
       columns={[
-        { header: 'Name', width: 'w-[20%]', cell: (row) => row.full_name, text: (row) => row.full_name },
+        { header: 'Name', width: 'w-[18%]', cell: (row) => row.full_name, text: (row) => row.full_name },
         {
           header: 'Username',
-          width: 'w-[16%]',
+          width: 'w-[15%]',
           cell: (row) => <span className="font-mono text-[13px]">{row.username}</span>,
           text: (row) => row.username,
         },
-        { header: 'User type', width: 'w-[14%]', cell: (row) => blank(row.user_type), text: (row) => blank(row.user_type) },
-        { header: 'Role', width: 'w-[14%]', cell: (row) => blank(row.role_name), text: (row) => blank(row.role_name) },
-        { header: 'Last login', width: 'w-[13%]', cell: (row) => formatWhen(row.last_login_at) },
+        { header: 'User type', width: 'w-[12%]', cell: (row) => blank(row.user_type), text: (row) => blank(row.user_type) },
+        { header: 'Role', width: 'w-[12%]', cell: (row) => blank(row.role_name), text: (row) => blank(row.role_name) },
+        { header: 'Last login', width: 'w-[12%]', cell: (row) => formatWhen(row.last_login_at) },
         { header: 'Activity', width: 'w-[10%]', cell: (row) => activityLabel(row.activity_status) },
-        { header: 'Items', width: 'w-[6%]', cell: (row) => row.items_owned },
-        { header: 'Status', width: 'w-[7%]', cell: (row) => <StatusPill value={row.disabled ? 'disabled' : 'active'} /> },
+        { header: 'Items', width: 'w-[7%]', cell: (row) => row.items_owned },
+        { header: 'Status', width: 'w-[8%]', cell: (row) => <StatusPill value={row.disabled ? 'disabled' : 'active'} /> },
+        {
+          header: '',
+          width: 'w-[6%]',
+          cell: (row) => (
+            <div className="flex justify-center">
+              <UserViewButton onClick={() => setAction({ mode: 'view', user: row })} />
+            </div>
+          ),
+        },
       ]}
     />
   )
@@ -192,15 +228,18 @@ export function GroupsOverview() {
 export function ContentOverview() {
   const { active, path, bar } = useFilter('/content', contentFilters, contentSorts)
   const [selected, setSelected] = useState<ContentRow>()
+  const [deleteConfirmation, setDeleteConfirmation] = useState<ContentRow>()
+  const [editItem, setEditItem] = useState<ContentRow>()
+  const [deleteAccess, setDeleteAccess] = useState<Record<string, DeleteAccess>>({})
   return (
     <RecordPage<ContentRow>
       title={active.status ? `Content Overview · ${active.label}` : 'Content Overview'}
-      description="Maps, layers, and other portal items this console knows about. A dash means that detail has not been read for the item yet."
+      description="Maps, layers, and other portal items this console knows about. A dash means that detail has not been read for the item yet. Edit and delete appear for items owned by the account that last read the portal, and for administrators."
       path={path}
       singular="item"
       plural="items"
       empty={active.status ? 'No items match this filter.' : 'No content recorded yet.'}
-      banner={() => (
+      banner={(reload) => (
         <>
           {bar}
           {selected && (
@@ -209,6 +248,27 @@ export function ContentOverview() {
               itemId={selected.item_id}
               portalUrl={selected.portal_url}
               onClose={() => setSelected(undefined)}
+            />
+          )}
+          {editItem && (
+            <EditItemDialog
+              item={editItem}
+              onClose={() => {
+                setEditItem(undefined)
+                reload()
+              }}
+            />
+          )}
+          {deleteConfirmation && (
+            <DeleteConfirmationDialog
+              item={deleteConfirmation}
+              onAccessChecked={(orgId, access) =>
+                setDeleteAccess((current) => ({ ...current, [`${orgId}:${access.item_id}`]: access }))
+              }
+              onClose={() => {
+                setDeleteConfirmation(undefined)
+                reload()
+              }}
             />
           )}
         </>
@@ -224,36 +284,70 @@ export function ContentOverview() {
         ...(row.type_keywords ?? []),
       ]}
       columns={[
-        { header: 'Title', width: 'w-[17%]', cell: (row) => row.title, text: (row) => itemNotes(row) },
-        { header: 'Type', width: 'w-[11%]', cell: (row) => row.type, text: (row) => row.type },
+        { header: 'Title', width: 'w-[13%]', cell: (row) => row.title, text: (row) => itemNotes(row) },
+        { header: 'Type', width: 'w-[10%]', cell: (row) => row.type, text: (row) => row.type },
         {
           header: 'Owner',
-          width: 'w-[12%]',
+          width: 'w-[11%]',
           cell: (row) => (
             <span className={row.owner_disabled ? 'text-danger' : undefined}>{blank(row.owner_username)}</span>
           ),
           text: (row) => (row.owner_disabled ? `${blank(row.owner_username)} (disabled)` : blank(row.owner_username)),
         },
-        { header: 'Views', width: 'w-[7%]', cell: (row) => number(row.views) },
-        { header: 'Size', width: 'w-[8%]', cell: (row) => bytes(row.size_bytes) },
-        { header: 'Usage 30d', width: 'w-[8%]', cell: (row) => number(row.usage_30d) },
-        { header: 'Groups', width: 'w-[7%]', cell: (row) => number(row.share_count) },
+        { header: 'Views', width: 'w-[6%]', cell: (row) => number(row.views) },
+        { header: 'Size', width: 'w-[7%]', cell: (row) => bytes(row.size_bytes) },
+        { header: 'Usage 30d', width: 'w-[7%]', cell: (row) => number(row.usage_30d) },
+        { header: 'Groups', width: 'w-[6%]', cell: (row) => number(row.share_count) },
         {
           header: 'Dependencies',
-          width: 'w-[12%]',
+          width: 'w-[11%]',
           cell: (row) => (
             <button
               type="button"
               onClick={() => setSelected(row)}
-              className="rounded-md border border-line px-2 py-0.5 text-xs text-ink transition hover:border-teal hover:text-teal"
+              className="cursor-pointer rounded-md border border-line px-2 py-0.5 text-xs text-ink transition hover:border-teal hover:text-teal"
             >
               View · {number(row.dependency_count)} / {number(row.referenced_count)}
             </button>
           ),
           text: (row) => `Uses ${number(row.dependency_count)} items · used by ${number(row.referenced_count)}`,
         },
-        { header: 'Score', width: 'w-[6%]', cell: (row) => number(row.completeness_score) },
-        { header: 'Modified', width: 'w-[12%]', cell: (row) => formatWhen(row.modified_at) },
+        { header: 'Score', width: 'w-[5%]', cell: (row) => number(row.completeness_score) },
+        { header: 'Modified', width: 'w-[10%]', cell: (row) => formatWhen(row.modified_at) },
+        {
+          header: 'Actions',
+          width: 'w-[14%]',
+          cell: (row) => {
+            const ownsItem = row.arcgis_username != null &&
+              row.owner_username?.toLowerCase() === row.arcgis_username.toLowerCase()
+            const canManage = row.arcgis_is_admin === true || ownsItem
+            const permission = deleteAccess[`${row.org_id}:${row.item_id}`]
+            const showDelete = permission ? permission.allowed : ownsItem || row.arcgis_is_admin === true
+            if (!canManage && !showDelete) return null
+            return (
+              <div className="flex justify-center gap-2">
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => setEditItem(row)}
+                    className="cursor-pointer rounded-md border border-teal bg-teal-soft px-3.5 py-1.5 text-xs font-medium text-teal transition hover:bg-teal hover:text-white"
+                  >
+                    Edit
+                  </button>
+                )}
+                {showDelete && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmation(row)}
+                    className="cursor-pointer rounded-md border border-line bg-paper px-3.5 py-1.5 text-xs font-medium text-danger transition hover:border-danger hover:bg-danger hover:text-white"
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+            )
+          },
+        },
       ]}
     />
   )

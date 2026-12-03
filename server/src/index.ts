@@ -1,11 +1,14 @@
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { requireAuth } from './auth.js'
+import { deleteContent, editContent } from './contentActions.js'
 import { recoverRuns, runReport, startCollection } from './collector.js'
 import { databaseStatus, ensureOrganization, pool, prepareDatabase } from './db.js'
+import { generatePortalToken } from './agol.js'
 import { env } from './env.js'
 import { identityStatus, prepareKeycloak } from './keycloak.js'
-import { portalFetch, portalProxyLabel, portalTlsInsecure } from './proxy.js'
+import { portalProxyLabel, portalTlsInsecure } from './proxy.js'
+import { userOperation } from './userActions.js'
 
 const app = express()
 app.use(cors({ origin: env.webOrigin }))
@@ -524,9 +527,23 @@ app.get('/api/content', requireAuth, asyncRoute(async (req, res) => {
        i.url,
        i.tags,
        i.type_keywords,
-       o.url as portal_url
+       item_metadata.description,
+       item_metadata.snippet,
+       o.url as portal_url,
+       arcgis.signed_in_username as arcgis_username,
+       arcgis.is_admin as arcgis_is_admin
      from v_items i
+     join items item_metadata on item_metadata.org_id = i.org_id and item_metadata.item_id = i.item_id
      join organizations o on o.org_id = i.org_id
+     left join lateral (
+       select
+         signed_in_username,
+         (summary->>'full_view')::boolean as is_admin
+       from report_runs
+       where org_id = i.org_id and status = 'succeeded'
+       order by started_at desc
+       limit 1
+     ) arcgis on true
      ${where.length ? `where ${where.join(' and ')}` : ''}
      order by ${order}`,
     params,
@@ -575,6 +592,10 @@ app.get('/api/content/dependencies', requireAuth, asyncRoute(async (req, res) =>
   }
   res.json({ item: item.rows[0], check: check.rows[0] ?? null, uses: uses.rows, usedBy: usedBy.rows })
 }))
+
+app.post('/api/content/delete', requireAuth, asyncRoute(deleteContent))
+app.post('/api/content/edit', requireAuth, asyncRoute(editContent))
+app.post('/api/user-operations', requireAuth, asyncRoute(userOperation))
 
 app.get('/api/connections', requireAuth, asyncRoute(async (_req, res) => {
   const result = await pool.query(
@@ -790,61 +811,6 @@ function readUsernames(body: { username?: unknown; usernames?: unknown }) {
 
 function isUniqueViolation(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
-}
-
-function tokenEndpoint(portalUrl: string) {
-  const url = new URL(portalUrl)
-  const path = url.pathname
-    .replace(/\/+$/, '')
-    .replace(/\/index\.html$/i, '')
-    .replace(/\/sharing\/rest\/generateToken$/i, '')
-    .replace(/\/sharing\/rest$/i, '')
-    .replace(/\/sharing$/i, '')
-    .replace(/\/home$/i, '')
-  url.pathname = `${path}/sharing/rest/generateToken`
-  url.search = ''
-  url.hash = ''
-  return url.toString()
-}
-
-async function generatePortalToken(portalUrl: string, username: string, password: string) {
-  // Portal for ArcGIS returns 502 when the token referer is the console origin.
-  // The token has to be issued for the portal address itself.
-  const referer = tokenEndpoint(portalUrl).replace(/\/sharing\/rest\/generateToken$/i, '')
-  const body = new URLSearchParams({
-    username,
-    password,
-    client: 'referer',
-    referer,
-    expiration: '60',
-    f: 'json',
-  })
-
-  let response: Awaited<ReturnType<typeof portalFetch>>
-  try {
-    response = await portalFetch(tokenEndpoint(portalUrl), {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: referer,
-      },
-      body,
-      signal: AbortSignal.timeout(10000),
-    })
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : ''
-    throw new Error(reason ? `The portal did not respond. ${reason}` : 'The portal did not respond.')
-  }
-
-  const json = (await response.json().catch(() => null)) as {
-    token?: string
-    error?: { message?: string; details?: string[] }
-  } | null
-  const detail = json?.error?.details?.filter(Boolean).join(' ')
-  if (!response.ok || !json?.token) {
-    throw new Error(detail || json?.error?.message || 'Could not connect to this portal.')
-  }
 }
 
 async function count(table: string) {

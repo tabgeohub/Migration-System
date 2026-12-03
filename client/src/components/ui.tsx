@@ -13,11 +13,22 @@ export function Mark({ className = 'h-9 w-9' }: { className?: string }) {
   )
 }
 
-export function PageHeader({ title, description }: { title: string; description: string }) {
+export function PageHeader({
+  title,
+  description,
+  actions,
+}: {
+  title: string
+  description: string
+  actions?: ReactNode
+}) {
   return (
-    <header className="mb-6">
-      <h1 className="text-[1.7rem] font-semibold tracking-tight text-ink">{title}</h1>
-      <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-muted">{description}</p>
+    <header className="mb-6 flex items-start justify-between gap-4">
+      <div>
+        <h1 className="text-[1.7rem] font-semibold tracking-tight text-ink">{title}</h1>
+        <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-muted">{description}</p>
+      </div>
+      {actions}
     </header>
   )
 }

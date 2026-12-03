@@ -20,6 +20,7 @@ export function RecordPage<T extends { id: string }>({
   empty,
   columns,
   banner,
+  actions,
   searchPlaceholder,
   searchText,
 }: {
@@ -31,6 +32,7 @@ export function RecordPage<T extends { id: string }>({
   empty: string
   columns: Column<T>[]
   banner?: (reload: () => void) => ReactNode
+  actions?: ReactNode
   searchPlaceholder?: string
   searchText?: (row: T) => (string | null | undefined)[]
 }) {
@@ -62,7 +64,7 @@ export function RecordPage<T extends { id: string }>({
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title={title} description={description} />
+      <PageHeader title={title} description={description} actions={actions} />
       {banner?.(result.reload)}
       {searchText && (
         <form onSubmit={runSearch} className="mb-3 flex gap-2">
