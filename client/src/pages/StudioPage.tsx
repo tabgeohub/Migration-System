@@ -10,6 +10,7 @@ import {
 import { Link } from 'react-router-dom'
 import { api, useApi } from '../api'
 import { PAGE_SIZE, PageHeader, Pager } from '../components/ui'
+import { ProxyFields, proxyBody } from '../components/ProxyFields'
 import type { ConnectionRow, ContentRow, GroupRow, ListResponse, UserRow } from '../types'
 
 const SPLIT_KEY = 'migration.studio.split'
@@ -1055,6 +1056,9 @@ function Side({
 }) {
   const [selectedId, setSelectedId] = useState(() => localStorage.getItem(storageKey) ?? '')
   const [password, setPassword] = useState('')
+  const [useProxy, setUseProxy] = useState(false)
+  const [httpProxy, setHttpProxy] = useState('')
+  const [httpsProxy, setHttpsProxy] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [connected, setConnected] = useState<string>()
@@ -1069,6 +1073,12 @@ function Side({
   useEffect(() => {
     if (selected) localStorage.setItem(storageKey, selected.id)
   }, [selected, storageKey])
+
+  useEffect(() => {
+    setUseProxy(Boolean(selected?.http_proxy || selected?.https_proxy))
+    setHttpProxy(selected?.http_proxy ?? '')
+    setHttpsProxy(selected?.https_proxy ?? '')
+  }, [selected?.id, selected?.http_proxy, selected?.https_proxy])
 
   function choose(id: string) {
     setSelectedId(id)
@@ -1085,7 +1095,7 @@ function Side({
     try {
       await api(`/connections/${selected.id}/connect`, {
         method: 'POST',
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, ...proxyBody(useProxy, httpProxy, httpsProxy) }),
       })
       setConnected(selected.id)
     } catch (reason) {
@@ -1153,6 +1163,14 @@ function Side({
                 ))}
             </select>
           </label>
+          <ProxyFields
+            enabled={useProxy}
+            httpProxy={httpProxy}
+            httpsProxy={httpsProxy}
+            onEnabled={setUseProxy}
+            onHttpProxy={setHttpProxy}
+            onHttpsProxy={setHttpsProxy}
+          />
           {isConnected ? (
             <div className="py-2">
               <button

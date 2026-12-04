@@ -3,6 +3,7 @@ import { useAuthReady, useOptionalSession } from './auth/AuthProvider'
 import { AppShell } from './layout/AppShell'
 import { ChangeTrackingPage } from './pages/ChangeTrackingPage'
 import { GroupDetailPage } from './pages/GroupDetailPage'
+import { ItemViewPage } from './pages/ItemViewPage'
 import { HomePage } from './pages/HomePage'
 import { InformationPage } from './pages/InformationPage'
 import { OpeningConsole } from './pages/OpeningConsole'
@@ -32,6 +33,7 @@ export function App() {
           <Route path="/groups" element={<GroupsOverview />} />
           <Route path="/groups/view" element={<GroupDetailPage />} />
           <Route path="/content" element={<ContentOverview />} />
+          <Route path="/content/view" element={<ItemViewPage />} />
           <Route path="/studio" element={<StudioPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/changes" element={<ChangeTrackingPage />} />

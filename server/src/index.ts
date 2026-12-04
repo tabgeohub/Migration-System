@@ -19,6 +19,7 @@ import { databaseStatus, ensureOrganization, pool, prepareDatabase } from './db.
 import { env } from './env.js'
 import { identityStatus, prepareKeycloak } from './keycloak.js'
 import { prepareDeletionNotifications, sendDeletionNotifications } from './notifications.js'
+import { portalFetch, usePortalProxy, type PortalProxy } from './proxy.js'
 
 const app = express()
 app.use(cors({ origin: env.webOrigin }))
@@ -411,6 +412,84 @@ app.get('/api/groups', requireAuth, asyncRoute(async (req, res) => {
   res.json({ items: result.rows })
 }))
 
+app.get('/api/groups/details', requireAuth, asyncRoute(async (req, res) => {
+  const orgId = String(req.query.org ?? '')
+  const groupId = String(req.query.group ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(orgId) || !groupId) {
+    res.status(400).json({ error: 'org and group are required.' })
+    return
+  }
+  const [group, members, items, gap] = await Promise.all([
+    pool.query(
+      `select g.group_id, g.title, g.owner, g.access, g.created_at, g.modified_at, g.member_count,
+              g.item_count, g.days_since_modified, g.fetched_at, gr.details, o.url as portal_url
+       from v_groups g
+       join groups gr on gr.org_id = g.org_id and gr.group_id = g.group_id
+       join organizations o on o.org_id = g.org_id
+       where g.org_id = $1 and g.group_id = $2`,
+      [orgId, groupId],
+    ),
+    pool.query(
+      `select m.username, coalesce(m.full_name, u.full_name) as full_name, m.member_role, m.joined_at,
+              coalesce(u.is_member, false) as in_org, coalesce(u.disabled, false) as disabled
+       from group_members m
+       left join users u on u.org_id = m.org_id and u.username = m.username
+       where m.org_id = $1 and m.group_id = $2
+       order by case m.member_role when 'owner' then 0 when 'admin' then 1 else 2 end, m.username`,
+      [orgId, groupId],
+    ),
+    pool.query(
+      `select s.item_id,
+              coalesce(i.title, s.item->>'title', s.item_id) as title,
+              coalesce(i.type, s.item->>'type') as type,
+              coalesce(i.owner_username, s.item->>'owner') as owner,
+              coalesce(i.access, s.item->>'access') as access,
+              coalesce(i.views, nullif(s.item->>'numViews', '')::int) as views,
+              coalesce(i.modified_at, to_timestamp(nullif(s.item->>'modified', '')::bigint / 1000.0)) as modified_at,
+              coalesce(i.snippet, s.item->>'snippet') as snippet,
+              (i.item_id is not null) as in_org,
+              s.item
+       from item_group_shares s
+       left join items i on i.org_id = s.org_id and i.item_id = s.item_id
+       where s.org_id = $1 and s.group_id = $2
+       order by coalesce(i.title, s.item->>'title', s.item_id)`,
+      [orgId, groupId],
+    ),
+    pool.query(
+      `select reason, gap_start from audit_coverage_gaps
+       where org_id = $1 and source_name = $2
+         and run_id = (select run_id from report_runs where org_id = $1 and status = 'succeeded'
+                       order by started_at desc limit 1)
+       limit 1`,
+      [orgId, `group_details.${groupId}`],
+    ),
+  ])
+  if (!group.rows[0]) {
+    res.status(404).json({ error: 'Group not found.' })
+    return
+  }
+  const owner = group.rows[0].owner as string | null
+  const admins = members.rows
+    .filter((row) => row.member_role === 'admin' || row.member_role === 'owner')
+    .map((row) => row.username as string)
+  if (owner && !admins.includes(owner)) admins.push(owner)
+  const memberNames = new Set(members.rows.map((row) => row.username as string))
+  if (owner) memberNames.add(owner)
+  res.json({
+    group: group.rows[0],
+    members: members.rows,
+    statistics: {
+      total_members: memberNames.size,
+      total_admins: admins.length,
+      additional_admins: admins.length - (owner ? 1 : 0),
+      regular_members: members.rows.filter((row) => row.member_role === 'member').length,
+      admin_usernames: admins.sort(),
+    },
+    items: items.rows,
+    lastError: gap.rows[0] ?? null,
+  })
+}))
+
 app.get('/api/content', requireAuth, asyncRoute(async (req, res) => {
   const where: string[] = []
   const params: string[] = []
@@ -473,6 +552,99 @@ app.get('/api/content', requireAuth, asyncRoute(async (req, res) => {
     params,
   )
   res.json({ items: result.rows })
+}))
+
+app.get('/api/content/item', requireAuth, asyncRoute(async (req, res) => {
+  const orgId = String(req.query.org ?? '')
+  const itemId = String(req.query.item ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(orgId) || !/^[0-9a-f]{32}$/i.test(itemId)) {
+    res.status(400).json({ error: 'org and item are required.' })
+    return
+  }
+  const [item, check, uses, usedBy] = await Promise.all([
+    pool.query(
+      `select
+         (i.org_id::text || ':' || i.item_id) as id,
+         i.org_id,
+         i.item_id,
+         i.title,
+         i.type,
+         meta.description,
+         meta.snippet,
+         meta.tags,
+         meta.type_keywords,
+         i.owner_username,
+         i.access,
+         i.created_at,
+         i.modified_at,
+         i.views,
+         i.size_bytes::float as size_bytes,
+         i.completeness_score::float as completeness_score,
+         i.usage_30d,
+         i.share_count,
+         i.dependency_count,
+         i.referenced_count,
+         i.is_empty,
+         i.deprecated,
+         i.owner_disabled,
+         i.url,
+         i.content_status,
+         meta.thumbnail_url,
+         meta.num_comments,
+         meta.num_ratings,
+         meta.avg_rating::float as avg_rating,
+         svc.service_type,
+         svc.service_url,
+         svc.hosted as service_hosted,
+         svc.referenced as service_referenced,
+         svc.tiled as service_tiled,
+         o.url as portal_url,
+         arcgis.signed_in_username as arcgis_username,
+         arcgis.is_admin as arcgis_is_admin
+       from v_items i
+       join items meta on meta.org_id = i.org_id and meta.item_id = i.item_id
+       join organizations o on o.org_id = i.org_id
+       left join item_services svc on svc.org_id = i.org_id and svc.item_id = i.item_id
+       left join lateral (
+         select
+           signed_in_username,
+           (summary->>'full_view')::boolean as is_admin
+         from report_runs
+         where org_id = i.org_id and status = 'succeeded'
+         order by started_at desc
+         limit 1
+       ) arcgis on true
+       where i.org_id = $1 and i.item_id = $2`,
+      [orgId, itemId],
+    ),
+    pool.query(
+      `select ok, error, checked_at from item_checks
+       where org_id = $1 and item_id = $2 and check_name = 'dependencies'`,
+      [orgId, itemId],
+    ),
+    pool.query(
+      `select d.dependency_item_id as id, i.title, i.type, i.owner_username, i.is_empty,
+              (i.item_id is not null) as in_org
+       from item_dependencies d
+       left join items i on i.org_id = d.org_id and i.item_id = d.dependency_item_id
+       where d.org_id = $1 and d.item_id = $2
+       order by i.title nulls last, d.dependency_item_id`,
+      [orgId, itemId],
+    ),
+    pool.query(
+      `select i.item_id as id, i.title, i.type, i.owner_username, i.is_empty, true as in_org
+       from item_dependencies d
+       join items i on i.org_id = d.org_id and i.item_id = d.item_id
+       where d.org_id = $1 and d.dependency_item_id = $2
+       order by i.title`,
+      [orgId, itemId],
+    ),
+  ])
+  if (!item.rows[0]) {
+    res.status(404).json({ error: 'Item not found.' })
+    return
+  }
+  res.json({ item: item.rows[0], check: check.rows[0] ?? null, uses: uses.rows, usedBy: usedBy.rows })
 }))
 
 app.get('/api/content/dependencies', requireAuth, asyncRoute(async (req, res) => {
@@ -547,6 +719,7 @@ app.post('/api/content/delete', requireAuth, asyncRoute(async (req, res) => {
      where o.url = $1`,
     [portalUrl],
   )
+  usePortalProxy(await connectionProxy(portalUrl))
   const org = found.rows[0]
   if (!org || !org.username) {
     res.status(404).json({ error: 'The ArcGIS account for this portal is unavailable.' })
@@ -770,6 +943,7 @@ app.post('/api/content/edit', requireAuth, asyncRoute(async (req, res) => {
      where o.url = $1`,
     [portalUrl],
   )
+  usePortalProxy(await connectionProxy(portalUrl))
   const org = found.rows[0]
   if (!org || !org.username) {
     res.status(404).json({ error: 'The ArcGIS account for this portal is unavailable.' })
@@ -827,7 +1001,7 @@ app.post('/api/content/edit', requireAuth, asyncRoute(async (req, res) => {
 
 app.get('/api/connections', requireAuth, asyncRoute(async (_req, res) => {
   const result = await pool.query(
-    `select id, name, kind, portal_url, username, status, created_at
+    `select id, name, kind, portal_url, username, status, created_at, http_proxy, https_proxy
      from connections
      order by created_at desc`,
   )
@@ -837,12 +1011,17 @@ app.get('/api/connections', requireAuth, asyncRoute(async (_req, res) => {
 app.post('/api/connections', requireAuth, asyncRoute(async (req, res) => {
   const portalUrl = readPortalUrl(req.body?.url)
   const usernames = readUsernames(req.body)
+  const proxy = readProxyChoice(req.body) ?? { http: null, https: null }
   if (!portalUrl) {
     res.status(400).json({ error: 'Enter a valid http or https URL.' })
     return
   }
   if (usernames.length === 0) {
     res.status(400).json({ error: 'Enter a username.' })
+    return
+  }
+  if ('error' in proxy) {
+    res.status(400).json({ error: proxy.error })
     return
   }
 
@@ -869,10 +1048,10 @@ app.post('/api/connections', requireAuth, asyncRoute(async (req, res) => {
   for (const [index, username] of usernames.entries()) {
     try {
       const result = await pool.query(
-        `insert into connections (name, kind, portal_url, username, status)
-         values ($1, $2, $3, $4, 'saved')
-         returning id, name, kind, portal_url, username, status, created_at`,
-        [name, kind, portalUrl, username],
+        `insert into connections (name, kind, portal_url, username, status, http_proxy, https_proxy)
+         values ($1, $2, $3, $4, 'saved', $5, $6)
+         returning id, name, kind, portal_url, username, status, created_at, http_proxy, https_proxy`,
+        [name, kind, portalUrl, username, proxy.http, proxy.https],
       )
       created.push(result.rows[0])
     } catch (error) {
@@ -904,13 +1083,25 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
     return
   }
   const password = typeof req.body?.password === 'string' ? req.body.password : ''
+  const proxyChoice = readProxyChoice(req.body)
   if (!password) {
     res.status(400).json({ error: 'Enter a password.' })
     return
   }
+  if (proxyChoice && 'error' in proxyChoice) {
+    res.status(400).json({ error: proxyChoice.error })
+    return
+  }
 
-  const found = await pool.query<{ id: string; name: string; portal_url: string; username: string }>(
-    `select id, name, portal_url, username from connections where id = $1`,
+  const found = await pool.query<{
+    id: string
+    name: string
+    portal_url: string
+    username: string
+    http_proxy: string | null
+    https_proxy: string | null
+  }>(
+    `select id, name, portal_url, username, http_proxy, https_proxy from connections where id = $1`,
     [id],
   )
   const row = found.rows[0]
@@ -922,6 +1113,15 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
     res.status(400).json({ error: 'This connection has no username.' })
     return
   }
+
+  const proxy = proxyChoice ?? { http: row.http_proxy, https: row.https_proxy }
+  if (proxyChoice) {
+    await pool.query(
+      `update connections set http_proxy = $2, https_proxy = $3 where id = $1`,
+      [row.id, proxy.http, proxy.https],
+    )
+  }
+  usePortalProxy(proxy)
 
   try {
     await generatePortalToken(row.portal_url, row.username, password)
@@ -958,6 +1158,8 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
       username: row.username,
       password,
       actor: req.auth?.username ?? 'operator',
+      httpProxy: proxy.http,
+      httpsProxy: proxy.https,
     })
   } catch (error) {
     console.error('Could not start collection', error)
@@ -1001,6 +1203,33 @@ if (!env.authDisabled) {
 function asyncRoute(handler: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
     handler(req, res).catch(next)
+  }
+}
+
+function readProxyChoice(body: unknown): PortalProxy | { error: string } | undefined {
+  const record = isRecord(body) ? body : {}
+  if (!('use_proxy' in record)) return undefined
+  if (record.use_proxy !== true) return { http: null, https: null }
+  const httpProxy = readPortalUrl(record.http_proxy)
+  const httpsProxy = readPortalUrl(record.https_proxy)
+  if (!httpProxy || !httpsProxy) {
+    return { error: 'Enter the HTTP and HTTPS proxy URLs.' }
+  }
+  return { http: httpProxy, https: httpsProxy }
+}
+
+async function connectionProxy(portalUrl: string): Promise<PortalProxy> {
+  const result = await pool.query<{ http_proxy: string | null; https_proxy: string | null }>(
+    `select http_proxy, https_proxy
+     from connections
+     where portal_url = $1 and (http_proxy is not null or https_proxy is not null)
+     order by created_at desc
+     limit 1`,
+    [portalUrl],
+  )
+  return {
+    http: result.rows[0]?.http_proxy ?? null,
+    https: result.rows[0]?.https_proxy ?? null,
   }
 }
 
@@ -1103,7 +1332,7 @@ async function generatePortalToken(
 
   let response: globalThis.Response
   try {
-    response = await fetch(tokenEndpoint(portalUrl), {
+    response = await portalFetch(tokenEndpoint(portalUrl), {
       method: 'POST',
       headers: {
         Accept: 'application/json',

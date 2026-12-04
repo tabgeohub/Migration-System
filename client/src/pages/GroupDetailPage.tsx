@@ -156,9 +156,11 @@ function ItemTable({ items, base }: { items: GroupDetails['items']; base: string
                 href={`${base}/home/item.html?id=${encodeURIComponent(item.item_id)}`}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-md border border-line px-2 py-0.5 text-xs font-medium text-ink transition hover:border-teal hover:text-teal"
+                aria-label="Open in portal"
+                title="Open in portal"
+                className="inline-flex rounded-md border border-line p-1.5 text-ink transition hover:border-teal hover:text-teal"
               >
-                See
+                <LinkIcon />
               </a>
             </td>
           </tr>
@@ -176,6 +178,15 @@ function ItemTable({ items, base }: { items: GroupDetails['items']; base: string
         </Fragment>
       ))}
     </Table>
+  )
+}
+
+function LinkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M10 13a5 5 0 0 0 7.07.07l2.12-2.12a5 5 0 0 0-7.07-7.07L10.5 5.5" />
+      <path d="M14 11a5 5 0 0 0-7.07-.07L4.8 13.05a5 5 0 0 0 7.07 7.07l1.62-1.62" />
+    </svg>
   )
 }
 

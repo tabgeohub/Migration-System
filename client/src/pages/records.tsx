@@ -4,11 +4,9 @@ import { api } from '../api'
 import { StatusPill } from '../components/ui'
 import { blank, formatWhen } from '../format'
 import type { ActivityRow, ConnectionRow, ContentRow, GroupRow, JobRow, UserRow } from '../types'
-import { DependencyDialog } from './DependencyDialog'
-import { DeleteConfirmationDialog, type DeleteAccess } from './DeleteConfirmationDialog'
-import { EditItemDialog } from './EditItemDialog'
 import { RecordPage } from './RecordPage'
 import { UserActionDialog, UserViewButton, type UserActionMode } from './UserActionDialog'
+import { ProxyFields, proxyBody } from '../components/ProxyFields'
 
 const userFilters = [
   { status: '', label: 'All users' },
@@ -192,7 +190,7 @@ export function GroupsOverview() {
       searchPlaceholder="Search id, title, tags, type keywords…"
       searchText={(row) => [row.group_id, row.title, ...(row.tags ?? []), ...(row.type_keywords ?? [])]}
       columns={[
-        { header: 'Name', width: 'w-[26%]', cell: (row) => row.title, text: (row) => row.title },
+        { header: 'Name', width: 'w-[30%]', cell: (row) => row.title, text: (row) => row.title },
         { header: 'Access', width: 'w-[8%]', cell: (row) => blank(row.access) },
         { header: 'Members', width: 'w-[9%]', cell: (row) => row.member_count },
         { header: 'Items', width: 'w-[8%]', cell: (row) => row.item_count },
@@ -209,15 +207,19 @@ export function GroupsOverview() {
           cell: (row) => (row.days_since_modified == null ? '—' : row.days_since_modified),
         },
         {
-          header: 'Details',
-          width: 'w-[10%]',
+          header: '',
+          width: 'w-[6%]',
           cell: (row) => (
-            <Link
-              to={`/groups/view?org=${encodeURIComponent(row.org_id)}&id=${encodeURIComponent(row.group_id)}`}
-              className="rounded-md border border-line px-2 py-0.5 text-xs text-ink transition hover:border-teal hover:text-teal"
-            >
-              View
-            </Link>
+            <div className="flex justify-center">
+              <Link
+                to={`/groups/view?org=${encodeURIComponent(row.org_id)}&id=${encodeURIComponent(row.group_id)}`}
+                aria-label="View group"
+                title="View"
+                className="rounded-md border border-line p-1.5 text-ink transition hover:border-teal hover:text-teal"
+              >
+                <EyeIcon />
+              </Link>
+            </div>
           ),
         },
       ]}
@@ -227,52 +229,15 @@ export function GroupsOverview() {
 
 export function ContentOverview() {
   const { active, path, bar } = useFilter('/content', contentFilters, contentSorts)
-  const [selected, setSelected] = useState<ContentRow>()
-  const [deleteConfirmation, setDeleteConfirmation] = useState<ContentRow>()
-  const [editItem, setEditItem] = useState<ContentRow>()
-  const [deleteAccess, setDeleteAccess] = useState<Record<string, DeleteAccess>>({})
   return (
     <RecordPage<ContentRow>
       title={active.status ? `Content Overview · ${active.label}` : 'Content Overview'}
-      description="Maps, layers, and other portal items this console knows about. A dash means that detail has not been read for the item yet. Edit and delete appear for items owned by the account that last read the portal, and for administrators."
+      description="Maps, layers, and other portal items this console knows about. A dash means that detail has not been read for the item yet. Open an item to see it on a map, with its details, sublayers, and dependencies."
       path={path}
       singular="item"
       plural="items"
       empty={active.status ? 'No items match this filter.' : 'No content recorded yet.'}
-      banner={(reload) => (
-        <>
-          {bar}
-          {selected && (
-            <DependencyDialog
-              orgId={selected.org_id}
-              itemId={selected.item_id}
-              portalUrl={selected.portal_url}
-              onClose={() => setSelected(undefined)}
-            />
-          )}
-          {editItem && (
-            <EditItemDialog
-              item={editItem}
-              onClose={() => {
-                setEditItem(undefined)
-                reload()
-              }}
-            />
-          )}
-          {deleteConfirmation && (
-            <DeleteConfirmationDialog
-              item={deleteConfirmation}
-              onAccessChecked={(orgId, access) =>
-                setDeleteAccess((current) => ({ ...current, [`${orgId}:${access.item_id}`]: access }))
-              }
-              onClose={() => {
-                setDeleteConfirmation(undefined)
-                reload()
-              }}
-            />
-          )}
-        </>
-      )}
+      banner={() => bar}
       searchPlaceholder="Search id, title, type, tags, type keywords, url, owner…"
       searchText={(row) => [
         row.item_id,
@@ -284,11 +249,11 @@ export function ContentOverview() {
         ...(row.type_keywords ?? []),
       ]}
       columns={[
-        { header: 'Title', width: 'w-[13%]', cell: (row) => row.title, text: (row) => itemNotes(row) },
-        { header: 'Type', width: 'w-[10%]', cell: (row) => row.type, text: (row) => row.type },
+        { header: 'Title', width: 'w-[16%]', cell: (row) => row.title, text: (row) => itemNotes(row) },
+        { header: 'Type', width: 'w-[11%]', cell: (row) => row.type, text: (row) => row.type },
         {
           header: 'Owner',
-          width: 'w-[11%]',
+          width: 'w-[12%]',
           cell: (row) => (
             <span className={row.owner_disabled ? 'text-danger' : undefined}>{blank(row.owner_username)}</span>
           ),
@@ -296,60 +261,43 @@ export function ContentOverview() {
         },
         { header: 'Views', width: 'w-[6%]', cell: (row) => number(row.views) },
         { header: 'Size', width: 'w-[7%]', cell: (row) => bytes(row.size_bytes) },
-        { header: 'Usage 30d', width: 'w-[7%]', cell: (row) => number(row.usage_30d) },
+        { header: 'Usage 30d', width: 'w-[8%]', cell: (row) => number(row.usage_30d) },
         { header: 'Groups', width: 'w-[6%]', cell: (row) => number(row.share_count) },
         {
           header: 'Dependencies',
-          width: 'w-[11%]',
-          cell: (row) => (
-            <button
-              type="button"
-              onClick={() => setSelected(row)}
-              className="cursor-pointer rounded-md border border-line px-2 py-0.5 text-xs text-ink transition hover:border-teal hover:text-teal"
-            >
-              View · {number(row.dependency_count)} / {number(row.referenced_count)}
-            </button>
-          ),
+          width: 'w-[10%]',
+          cell: (row) => `${number(row.dependency_count)} / ${number(row.referenced_count)}`,
           text: (row) => `Uses ${number(row.dependency_count)} items · used by ${number(row.referenced_count)}`,
         },
-        { header: 'Score', width: 'w-[5%]', cell: (row) => number(row.completeness_score) },
-        { header: 'Modified', width: 'w-[10%]', cell: (row) => formatWhen(row.modified_at) },
+        { header: 'Score', width: 'w-[6%]', cell: (row) => number(row.completeness_score) },
+        { header: 'Modified', width: 'w-[12%]', cell: (row) => formatWhen(row.modified_at) },
         {
-          header: 'Actions',
-          width: 'w-[14%]',
-          cell: (row) => {
-            const ownsItem = row.arcgis_username != null &&
-              row.owner_username?.toLowerCase() === row.arcgis_username.toLowerCase()
-            const canManage = row.arcgis_is_admin === true || ownsItem
-            const permission = deleteAccess[`${row.org_id}:${row.item_id}`]
-            const showDelete = permission ? permission.allowed : ownsItem || row.arcgis_is_admin === true
-            if (!canManage && !showDelete) return null
-            return (
-              <div className="flex justify-center gap-2">
-                {canManage && (
-                  <button
-                    type="button"
-                    onClick={() => setEditItem(row)}
-                    className="cursor-pointer rounded-md border border-teal bg-teal-soft px-3.5 py-1.5 text-xs font-medium text-teal transition hover:bg-teal hover:text-white"
-                  >
-                    Edit
-                  </button>
-                )}
-                {showDelete && (
-                  <button
-                    type="button"
-                    onClick={() => setDeleteConfirmation(row)}
-                    className="cursor-pointer rounded-md border border-line bg-paper px-3.5 py-1.5 text-xs font-medium text-danger transition hover:border-danger hover:bg-danger hover:text-white"
-                  >
-                    Delete
-                  </button>
-                )}
-              </div>
-            )
-          },
+          header: '',
+          width: 'w-[6%]',
+          cell: (row) => (
+            <div className="flex justify-center">
+              <Link
+                to={`/content/view?org=${encodeURIComponent(row.org_id)}&item=${encodeURIComponent(row.item_id)}`}
+                aria-label="View item"
+                title="View"
+                className="rounded-md border border-line p-1.5 text-ink transition hover:border-teal hover:text-teal"
+              >
+                <EyeIcon />
+              </Link>
+            </div>
+          ),
         },
       ]}
     />
+  )
+}
+
+function EyeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </svg>
   )
 }
 
@@ -430,6 +378,11 @@ export function ConnectionsPage() {
         { header: 'Username', cell: (row) => row.username || '—' },
         { header: 'Kind', cell: (row) => row.kind },
         { header: 'Portal', cell: (row) => <span className="font-mono text-[13px]">{row.portal_url}</span> },
+        {
+          header: 'Proxy',
+          cell: (row) => row.https_proxy || row.http_proxy || '—',
+          text: (row) => [row.http_proxy, row.https_proxy].filter(Boolean).join(' · '),
+        },
         { header: 'Status', cell: (row) => <StatusPill value={row.status} /> },
         { header: 'Added', cell: (row) => formatWhen(row.created_at) },
       ]}
@@ -440,6 +393,9 @@ export function ConnectionsPage() {
 function AddConnectionForm({ onAdded }: { onAdded: () => void }) {
   const [url, setUrl] = useState('')
   const [username, setUsername] = useState('')
+  const [useProxy, setUseProxy] = useState(false)
+  const [httpProxy, setHttpProxy] = useState('')
+  const [httpsProxy, setHttpsProxy] = useState('')
   const [error, setError] = useState<string>()
   const [saving, setSaving] = useState(false)
 
@@ -450,10 +406,13 @@ function AddConnectionForm({ onAdded }: { onAdded: () => void }) {
     try {
       await api('/connections', {
         method: 'POST',
-        body: JSON.stringify({ url, username: username.trim() }),
+        body: JSON.stringify({ url, username: username.trim(), ...proxyBody(useProxy, httpProxy, httpsProxy) }),
       })
       setUrl('')
       setUsername('')
+      setUseProxy(false)
+      setHttpProxy('')
+      setHttpsProxy('')
       onAdded()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not add the connection.')
@@ -499,6 +458,14 @@ function AddConnectionForm({ onAdded }: { onAdded: () => void }) {
           {saving ? 'Adding…' : 'Add connection'}
         </button>
       </div>
+      <ProxyFields
+        enabled={useProxy}
+        httpProxy={httpProxy}
+        httpsProxy={httpsProxy}
+        onEnabled={setUseProxy}
+        onHttpProxy={setHttpProxy}
+        onHttpsProxy={setHttpsProxy}
+      />
       {error && <p className="mt-3 text-sm leading-relaxed text-danger">{error}</p>}
     </form>
   )

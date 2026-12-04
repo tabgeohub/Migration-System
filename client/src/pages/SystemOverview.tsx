@@ -5,6 +5,7 @@ import { api, useApi } from '../api'
 import { PageHeader, PanelMessage } from '../components/ui'
 import { formatWhen } from '../format'
 import { OrganizationPanel } from './OrganizationPanel'
+import { ProxyFields, proxyBody } from '../components/ProxyFields'
 import type { ConnectionRow, ListResponse, OverviewResponse } from '../types'
 
 export function SystemOverview() {
@@ -108,6 +109,9 @@ function ConnectionBar({
   const portals = uniquePortals(items)
   const [selectedId, setSelectedId] = useState(() => localStorage.getItem(portalStorageKey) ?? '')
   const [password, setPassword] = useState('')
+  const [useProxy, setUseProxy] = useState(false)
+  const [httpProxy, setHttpProxy] = useState('')
+  const [httpsProxy, setHttpsProxy] = useState('')
   const [busy, setBusy] = useState(false)
   const [connectError, setConnectError] = useState<string>()
   const [attempt, setAttempt] = useState<'connected' | 'failed' | null>(null)
@@ -137,6 +141,12 @@ function ConnectionBar({
   }, [selected?.id])
 
   useEffect(() => {
+    setUseProxy(Boolean(selected?.http_proxy || selected?.https_proxy))
+    setHttpProxy(selected?.http_proxy ?? '')
+    setHttpsProxy(selected?.https_proxy ?? '')
+  }, [selected?.id, selected?.http_proxy, selected?.https_proxy])
+
+  useEffect(() => {
     onPortal(selected?.portal_url)
   }, [selected?.portal_url])
 
@@ -155,7 +165,7 @@ function ConnectionBar({
     try {
       await api(`/connections/${selected.id}/connect`, {
         method: 'POST',
-        body: JSON.stringify({ password, refresh }),
+        body: JSON.stringify({ password, refresh, ...proxyBody(useProxy, httpProxy, httpsProxy) }),
       })
       setPassword('')
       setAttempt('connected')
@@ -259,6 +269,16 @@ function ConnectionBar({
               </button>
             </span>
           </label>
+          <div className="md:col-span-3">
+            <ProxyFields
+              enabled={useProxy}
+              httpProxy={httpProxy}
+              httpsProxy={httpsProxy}
+              onEnabled={setUseProxy}
+              onHttpProxy={setHttpProxy}
+              onHttpsProxy={setHttpsProxy}
+            />
+          </div>
         </form>
       )}
       {connectError && <p className="mt-3 text-sm leading-relaxed text-danger">{connectError}</p>}

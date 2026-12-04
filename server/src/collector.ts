@@ -16,6 +16,25 @@ type Job = {
   username: string
   password: string
   actor: string
+  httpProxy?: string | null
+  httpsProxy?: string | null
+}
+
+function collectorEnv(job: Job): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    DATABASE_URL: env.databaseUrl,
+    PYTHONIOENCODING: 'utf-8',
+  }
+  if (job.httpProxy) {
+    childEnv.HTTP_PROXY = job.httpProxy
+    childEnv.http_proxy = job.httpProxy
+  }
+  if (job.httpsProxy) {
+    childEnv.HTTPS_PROXY = job.httpsProxy
+    childEnv.https_proxy = job.httpsProxy
+  }
+  return childEnv
 }
 
 function pythonBin() {
@@ -66,7 +85,7 @@ export async function startCollection(job: Job) {
   // running when the API restarts (tsx watch restarts on every source change).
   const child = spawn(pythonBin(), [path.join(collectorDir, 'run.py')], {
     cwd: collectorDir,
-    env: { ...process.env, DATABASE_URL: env.databaseUrl, PYTHONIOENCODING: 'utf-8' },
+    env: collectorEnv(job),
     stdio: ['pipe', 'ignore', log],
     detached: true,
     windowsHide: true,

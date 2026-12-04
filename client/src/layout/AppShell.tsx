@@ -9,7 +9,7 @@ const STORAGE_KEY = 'migration.sidebar'
 
 export function AppShell() {
   const { pathname } = useLocation()
-  const current = navItems.find((item) => item.to === pathname)
+  const current = navItems.find((item) => pathname === item.to || pathname.startsWith(`${item.to}/`))
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(STORAGE_KEY) === 'collapsed')
 
   useEffect(() => {

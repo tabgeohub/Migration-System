@@ -46,15 +46,13 @@ def _portal_base(url):
 
 # The same proxy URL for both keys. The ArcGIS client does not read HTTPS_PROXY itself.
 def _proxy_map():
-    proxy = (
-        _setting("HTTPS_PROXY")
-        or _setting("HTTP_PROXY")
-        or _setting("https_proxy")
-        or _setting("http_proxy")
-    )
-    if not proxy:
+    http_proxy = _setting("HTTP_PROXY") or _setting("http_proxy")
+    https_proxy = _setting("HTTPS_PROXY") or _setting("https_proxy")
+    http_proxy = http_proxy or https_proxy
+    https_proxy = https_proxy or http_proxy
+    if not http_proxy and not https_proxy:
         return None
-    return {"http": proxy, "https": proxy}
+    return {"http": http_proxy, "https": https_proxy}
 
 
 # Keep the portal referer on the token call, and skip certificate checks when asked.

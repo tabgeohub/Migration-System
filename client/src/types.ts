@@ -178,6 +178,27 @@ export type ItemDependencies = {
   usedBy: DependencyItem[]
 }
 
+export type ItemDetail = ContentRow & {
+  created_at: string | null
+  thumbnail_url: string | null
+  content_status: string | null
+  num_comments: number | null
+  num_ratings: number | null
+  avg_rating: number | null
+  service_type: string | null
+  service_url: string | null
+  service_hosted: boolean | null
+  service_referenced: boolean | null
+  service_tiled: boolean | null
+}
+
+export type ItemView = {
+  item: ItemDetail
+  check: ItemDependencies['check']
+  uses: DependencyItem[]
+  usedBy: DependencyItem[]
+}
+
 export type GroupDetails = {
   group: {
     group_id: string
@@ -231,6 +252,8 @@ export type ConnectionRow = {
   username: string
   status: string
   created_at: string
+  http_proxy: string | null
+  https_proxy: string | null
 }
 
 export type JobRow = {
