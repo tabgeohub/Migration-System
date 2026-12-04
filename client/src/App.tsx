@@ -1,7 +1,7 @@
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { useAuthReady, useOptionalSession } from './auth/AuthProvider'
 import { AppShell } from './layout/AppShell'
-import { ChangeTrackingPage } from './pages/ChangeTrackingPage'
+import { ContentTrackingPage, GroupTrackingPage, UserTrackingPage } from './pages/TrackingPages'
 import { GroupDetailPage } from './pages/GroupDetailPage'
 import { ItemViewPage } from './pages/ItemViewPage'
 import { HomePage } from './pages/HomePage'
@@ -36,7 +36,10 @@ export function App() {
           <Route path="/content/view" element={<ItemViewPage />} />
           <Route path="/studio" element={<StudioPage />} />
           <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/changes" element={<ChangeTrackingPage />} />
+          <Route path="/changes" element={<Navigate to="/changes/groups" replace />} />
+          <Route path="/changes/users" element={<UserTrackingPage />} />
+          <Route path="/changes/groups" element={<GroupTrackingPage />} />
+          <Route path="/changes/content" element={<ContentTrackingPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/connections" element={<ConnectionsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

@@ -36,8 +36,15 @@ export const navigation: NavSection[] = [
     items: [
       { label: 'Migration Studio', to: '/studio', icon: 'studio' },
       { label: 'Migration Jobs', to: '/jobs', icon: 'jobs' },
-      { label: 'Change Tracking', to: '/changes', icon: 'changes' },
       { label: 'History and Activity', to: '/history', icon: 'history' },
+    ],
+  },
+  {
+    label: 'Change Tracking',
+    items: [
+      { label: 'Users tracking', to: '/changes/users', icon: 'users' },
+      { label: 'Groups tracking', to: '/changes/groups', icon: 'groups' },
+      { label: 'Content tracking', to: '/changes/content', icon: 'content' },
     ],
   },
   {
