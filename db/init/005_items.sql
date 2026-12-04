@@ -70,9 +70,7 @@ select
   coalesce(s.n, 0) as share_count,
   case when c.dependencies_read then coalesce(dep.n, 0) end as dependency_count,
   coalesce(ref.n, 0) as referenced_count,
-  case when c.dependencies_read then e.item_id is not null end as depends_on_empty,
-  i.tags,
-  i.type_keywords
+  case when c.dependencies_read then e.item_id is not null end as depends_on_empty
 from items i
 left join users u on u.org_id = i.org_id and u.username = i.owner_username
 left join dep on dep.org_id = i.org_id and dep.item_id = i.item_id

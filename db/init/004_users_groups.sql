@@ -67,8 +67,7 @@ select
     when inactive.setting_value is null then 'unknown'
     when extract(day from now() - u.last_login_at) <= inactive.setting_value then 'active'
     else 'inactive'
-  end as activity_status,
-  u.email
+  end as activity_status
 from users u
 join organizations o on o.org_id = u.org_id
 left join roles r on r.org_id = u.org_id and r.role_id = u.role_id
