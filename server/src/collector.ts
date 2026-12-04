@@ -16,25 +16,23 @@ type Job = {
   username: string
   password: string
   actor: string
-  httpProxy?: string | null
-  httpsProxy?: string | null
 }
 
-function collectorEnv(job: Job): NodeJS.ProcessEnv {
-  const childEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-    DATABASE_URL: env.databaseUrl,
-    PYTHONIOENCODING: 'utf-8',
+export type UserOperationJob = {
+  portalUrl: string
+  username: string
+  password: string
+  operation: string
+  args: Record<string, unknown>
+}
+
+const userOperationLimitMs = 15 * 60 * 1000
+
+export class UserOperationError extends Error {
+  constructor(message: string, readonly statusCode: number) {
+    super(message)
+    this.name = 'UserOperationError'
   }
-  if (job.httpProxy) {
-    childEnv.HTTP_PROXY = job.httpProxy
-    childEnv.http_proxy = job.httpProxy
-  }
-  if (job.httpsProxy) {
-    childEnv.HTTPS_PROXY = job.httpsProxy
-    childEnv.https_proxy = job.httpsProxy
-  }
-  return childEnv
 }
 
 function pythonBin() {
@@ -46,11 +44,11 @@ function pythonBin() {
 }
 
 function describeRun(
-  run: { status: string; summary: { baseline?: boolean; changes?: number } | null } | undefined,
+  run: { status: string; summary: { tracking_started?: boolean; changes?: number } | null } | undefined,
   portalUrl: string,
 ) {
   if (run?.status !== 'succeeded') return { action: 'collection failed', target: portalUrl }
-  if (run.summary?.baseline) return { action: 'collected the organization', target: portalUrl }
+  if (run.summary?.tracking_started) return { action: 'collected the organization', target: portalUrl }
   const changes = run.summary?.changes ?? 0
   if (changes === 0) return { action: 'checked the organization', target: `${portalUrl} · no changes` }
   return {
@@ -85,7 +83,7 @@ export async function startCollection(job: Job) {
   // running when the API restarts (tsx watch restarts on every source change).
   const child = spawn(pythonBin(), [path.join(collectorDir, 'run.py')], {
     cwd: collectorDir,
-    env: collectorEnv(job),
+    env: { ...process.env, DATABASE_URL: env.databaseUrl, PYTHONIOENCODING: 'utf-8' },
     stdio: ['pipe', 'ignore', log],
     detached: true,
     windowsHide: true,
@@ -158,6 +156,85 @@ export function runReport(orgId: string, kind: 'json' | 'xlsx', rowLimit = 500):
   })
 }
 
+export function runUserOperation(job: UserOperationJob): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(pythonBin(), [path.join(collectorDir, 'user_ops.py')], {
+      cwd: collectorDir,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      windowsHide: true,
+    })
+    const chunks: Buffer[] = []
+    let stderr = ''
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    const finish = (error?: Error, value?: unknown) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(value)
+    }
+    const rejectWorker = (message: string, statusCode = 502) => {
+      if (settled) return
+      console.error('ArcGIS user operation failed.', {
+        operation: job.operation,
+        statusCode,
+      })
+      finish(new UserOperationError(message, statusCode))
+    }
+
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-4000)
+    })
+    child.stdin.on('error', (error) => rejectWorker(error.message))
+
+    timer = setTimeout(() => {
+      child.kill()
+      rejectWorker('The ArcGIS user operation timed out. Check ArcGIS before retrying.', 504)
+    }, userOperationLimitMs)
+
+    child.on('error', (error) => rejectWorker(error.message))
+    child.on('close', (code) => {
+      const output = Buffer.concat(chunks).toString('utf8').trim()
+      let payload: unknown
+      try {
+        payload = JSON.parse(output)
+      } catch {
+        rejectWorker(stderr.trim().split('\n').pop() || 'The ArcGIS worker returned invalid JSON.')
+        return
+      }
+      if (code === 0) {
+        finish(undefined, payload)
+        return
+      }
+      const errorPayload = typeof payload === 'object' && payload !== null
+        ? payload as { error?: unknown; error_type?: unknown }
+        : {}
+      const message = typeof errorPayload.error === 'string'
+        ? errorPayload.error
+        : stderr.trim().split('\n').pop() || `The ArcGIS worker exited with code ${code}.`
+      const statusCode = errorPayload.error_type === 'ArcGISPrivilegeError'
+        || errorPayload.error_type === 'NotAdminError'
+        ? 403
+        : errorPayload.error_type === 'ArcGISAuthenticationError'
+          ? 400
+          : errorPayload.error_type === 'ValueError' || errorPayload.error_type === 'TypeError'
+            ? 400
+            : 502
+      rejectWorker(message, statusCode)
+    })
+
+    child.stdin.end(JSON.stringify({
+      portal_url: job.portalUrl,
+      username: job.username,
+      password: job.password,
+      operation: job.operation,
+      args: job.args,
+    }))
+  })
+}
+
 // After an API restart: keep watching collectors that are still alive, and fail
 // runs whose collector is gone.
 export async function recoverRuns() {
@@ -196,7 +273,7 @@ async function finishRun(runId: string, failure: string | null) {
   }
   const outcome = await pool.query<{
     status: string
-    summary: { baseline?: boolean; changes?: number } | null
+    summary: { tracking_started?: boolean; changes?: number } | null
     requested_by: string | null
     url: string
   }>(

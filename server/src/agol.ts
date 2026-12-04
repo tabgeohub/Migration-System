@@ -1,5 +1,3 @@
-import { portalFetch } from './proxy.js'
-
 export class ExpiredTokenError extends Error {}
 
 export type LiveItem = {
@@ -453,7 +451,7 @@ function isExpiredToken(code: unknown) {
 async function portalJson(url: string, init?: RequestInit, timeoutMs = 15000) {
   let response: Response
   try {
-    response = await portalFetch(url, {
+    response = await fetch(url, {
       ...init,
       signal: AbortSignal.timeout(timeoutMs),
       headers: { Accept: 'application/json', ...init?.headers },
