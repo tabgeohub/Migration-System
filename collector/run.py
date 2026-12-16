@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agol import content, item_details, members, organization, people, usage
+from agol import broken_items, content, item_details, members, organization, people, usage
 from agol.connect import connect_with, log, safely
 from agol.groups import _all as all_group_rows, group_total
 from agol.report import _blocked, _plain
@@ -168,9 +168,14 @@ def collect(gis, item_cache):
         records = report["items"]
         report["items"] = [content.trim(record) for record in records]
         report["item_details"] = run("item details", lambda: item_details.collect(gis, records, item_cache))
+        report["working"] = run(
+            "items not working",
+            lambda: broken_items.collect(gis, report["items"], item_cache),
+        )
         del records
     else:
         report["item_details"] = "Items could not be listed."
+        report["working"] = "Items could not be listed."
 
     gaps = []
     for section, value in report.items():
@@ -195,6 +200,15 @@ def collect(gis, item_cache):
                 first = next(iter(result["failed"].values()))
                 gaps.append({"section": f"item_details.{check}",
                              "error": f"{len(result['failed'])} items could not be read. First error: {first}"})
+    working = report.get("working")
+    if isinstance(working, dict):
+        if working["stopped"]:
+            gaps.append({"section": "working",
+                         "error": f"Stopped: {working['stopped']}. {working['left']} items left."})
+        if working["failed"]:
+            first = next(iter(working["failed"].values()))
+            gaps.append({"section": "working",
+                         "error": f"{len(working['failed'])} items could not be checked. First error: {first}"})
     report["gaps"] = gaps
 
     report["profile_read"] = isinstance(report["profile"], dict)
@@ -273,6 +287,8 @@ def store(db, org_id, run_id, r):
         summary["items"] = len(items)
         if isinstance(r["item_details"], dict):
             summary["item_details"] = _item_details(db, org_id, items, r["item_details"], now)
+        if isinstance(r.get("working"), dict):
+            summary["working"] = _working(db, org_id, items, r["working"], now)
     details = r["group_details"] if isinstance(r["group_details"], dict) else None
     if details:
         summary["memberships"] = _group_details(db, org_id, details["groups"], now)
@@ -819,6 +835,30 @@ def _item_details(db, org_id, rows, details, now):
         checks,
     )
     return summary
+
+
+def _working(db, org_id, rows, result, now):
+    modified = {row["id"]: _ts(row.get("modified")) for row in rows}
+    done = {key: value for key, value in result["done"].items() if key in modified}
+    failed = {key: value for key, value in result["failed"].items() if key in modified}
+    db.cursor().executemany(
+        """update items set broken_status = %s, retirement = %s, broken_reasons = %s
+           where org_id = %s and item_id = %s""",
+        [
+            (value["broken_status"], value["retirement"], value["reasons"] or None, org_id, key)
+            for key, value in done.items()
+        ],
+    )
+    db.cursor().executemany(
+        """insert into item_checks (org_id, item_id, check_name, item_modified_at, checked_at, ok, error)
+           values (%s, %s, 'working', %s, %s, %s, %s)
+           on conflict (org_id, item_id, check_name) do update set
+             item_modified_at = excluded.item_modified_at, checked_at = excluded.checked_at,
+             ok = excluded.ok, error = excluded.error""",
+        [(org_id, key, modified[key], now, True, None) for key in done]
+        + [(org_id, key, modified[key], now, False, error) for key, error in failed.items()],
+    )
+    return {"read": len(done), "failed": len(failed), "left": result["left"]}
 
 
 # (license_id, name, kind, assigned) rows, and the kinds that were readable this run.

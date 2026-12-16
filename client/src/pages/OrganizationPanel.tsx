@@ -212,6 +212,11 @@ export function OrganizationPanel({ portal, refresh }: { portal: string; refresh
                       value: data.itemHealth.no_usage,
                       to: recordsLink('content', portal, 'no_usage'),
                     },
+                    {
+                      name: 'Not working',
+                      value: data.itemHealth.not_working,
+                      to: recordsLink('content', portal, 'not_working'),
+                    },
                   ]}
                   note={`Read so far: dependencies for ${count(data.itemHealth.dependencies_read)} of ${count(
                     data.itemHealth.items,
@@ -219,6 +224,8 @@ export function OrganizationPanel({ portal, refresh }: { portal: string; refresh
                     data.itemHealth.empty_checkable,
                   )}, usage for ${count(data.itemHealth.usage_read)} of ${count(
                     data.itemHealth.items,
+                  )}, not-working check for ${count(data.itemHealth.working_read)} of ${count(
+                    data.itemHealth.working_checkable,
                   )}. Each Refresh data reads more.`}
                 />
               )}

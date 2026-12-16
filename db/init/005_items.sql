@@ -2,6 +2,9 @@
 
 alter table items add column if not exists is_empty boolean;
 alter table items add column if not exists usage_30d integer;
+alter table items add column if not exists broken_status text;
+alter table items add column if not exists retirement text;
+alter table items add column if not exists broken_reasons text;
 
 -- One row per item and per-item check (size, dependencies, empty, usage). It is the
 -- cache: an item is read again only when it changed since item_modified_at, when a
@@ -23,6 +26,7 @@ create index if not exists item_group_shares_item_idx on item_group_shares (org_
 
 -- Counts are null when the check has not read the item yet, so "0" always means
 -- "read, and none".
+drop view if exists v_items;
 create or replace view v_items as
 with dep as (
   select org_id, item_id, count(*)::integer as n
@@ -63,6 +67,9 @@ select
   i.url,
   i.is_empty,
   i.usage_30d,
+  i.broken_status,
+  i.retirement,
+  i.broken_reasons,
   extract(day from now() - i.modified_at)::integer as days_since_modified,
   (i.created_at is not null and i.modified_at <= i.created_at + interval '1 second') as never_modified,
   lower(coalesce(i.content_status, '')) = 'deprecated' as deprecated,

@@ -132,6 +132,9 @@ export function ItemViewPage() {
           <Detail label="Groups" value={number(item.share_count)} />
           <Detail label="Completeness score" value={number(item.completeness_score)} />
           <Detail label="Empty" value={yesNo(item.is_empty)} />
+          <Detail label="Working" value={blank(item.broken_status)} />
+          <Detail label="Retirement" value={blank(item.retirement)} />
+          <Detail label="Why it does not work" value={blank(item.broken_reasons)} />
           <Detail label="Deprecated" value={item.deprecated ? 'Yes' : 'No'} />
           <Detail label="Owner disabled" value={item.owner_disabled ? 'Yes' : 'No'} />
           <Detail label="Comments" value={number(item.num_comments)} />

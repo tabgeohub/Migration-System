@@ -92,6 +92,9 @@ export type OrgSummary = {
     empty_read: number
     empty_checkable: number
     usage_read: number
+    not_working: number
+    working_read: number
+    working_checkable: number
   }
 }
 
@@ -155,6 +158,9 @@ export type ContentRow = {
   deprecated: boolean
   owner_disabled: boolean
   url: string | null
+  broken_status: string | null
+  retirement: string | null
+  broken_reasons: string | null
   tags: string[] | null
   type_keywords: string[] | null
   portal_url: string

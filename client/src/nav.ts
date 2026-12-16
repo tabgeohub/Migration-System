@@ -57,3 +57,15 @@ export const navigation: NavSection[] = [
 ]
 
 export const navItems = navigation.flatMap((section) => section.items)
+
+export const groupChangeTabs = [
+  { value: '', label: 'All changes' },
+  { value: 'groupCreated', label: 'Created' },
+  { value: 'groupDeleted', label: 'Deleted' },
+  { value: 'detailsChanged', label: 'Details changed' },
+  { value: 'ownerChanged', label: 'Owner changed' },
+  { value: 'memberAdded', label: 'Member added' },
+  { value: 'memberRemoved', label: 'Member removed' },
+  { value: 'itemAdded', label: 'Item shared' },
+  { value: 'itemRemoved', label: 'Item unshared' },
+] as const

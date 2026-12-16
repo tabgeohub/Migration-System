@@ -33,6 +33,9 @@ const contentFilters = [
   { status: 'empty', label: 'Empty' },
   { status: 'depends_on_empty', label: 'Uses an empty item' },
   { status: 'no_usage', label: 'No usage (30 days)' },
+  { status: 'not_working', label: 'Not working' },
+  { status: 'broken', label: 'Broken' },
+  { status: 'retired', label: 'Retired' },
 ]
 
 const contentSorts = [
@@ -238,18 +241,29 @@ export function ContentOverview() {
       plural="items"
       empty={active.status ? 'No items match this filter.' : 'No content recorded yet.'}
       banner={() => bar}
-      searchPlaceholder="Search id, title, type, tags, type keywords, url, owner…"
+      searchPlaceholder="Search title, owner, type, or paste a service URL…"
       searchText={(row) => [
         row.item_id,
         row.title,
         row.type,
         row.owner_username,
-        row.url,
         ...(row.tags ?? []),
         ...(row.type_keywords ?? []),
       ]}
+      searchUrl={(row) => row.url}
       columns={[
-        { header: 'Title', width: 'w-[16%]', cell: (row) => row.title, text: (row) => itemNotes(row) },
+        {
+          header: 'Title',
+          width: 'w-[16%]',
+          cell: (row) => (
+            <span>
+              {row.title}
+              {row.broken_status === 'broken' && <span className="text-danger"> · not working</span>}
+              {row.retirement && <span className="text-danger"> · {row.retirement}</span>}
+            </span>
+          ),
+          text: (row) => itemNotes(row),
+        },
         { header: 'Type', width: 'w-[11%]', cell: (row) => row.type, text: (row) => row.type },
         {
           header: 'Owner',
@@ -303,6 +317,9 @@ function EyeIcon() {
 
 function itemNotes(row: ContentRow) {
   const notes = [
+    row.broken_status === 'broken' && 'not working',
+    row.retirement && row.retirement,
+    row.broken_reasons,
     row.deprecated && 'deprecated',
     row.is_empty && 'empty',
     row.owner_disabled && 'owner disabled',

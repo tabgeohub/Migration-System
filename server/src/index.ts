@@ -74,6 +74,13 @@ app.get('/api/overview', requireAuth, asyncRoute(async (_req, res) => {
 const staleGroupDays = 365
 const emptyCheckTypes = ['Web Map', 'Feature Service', 'Feature Collection', 'CSV', 'Map Service']
 
+const workingCheckTypes = [
+  'Feature Service', 'Map Service', 'Image Service', 'Vector Tile Service', 'Scene Service',
+  'Stream Service', 'Geocoding Service', 'Geoprocessing Service', 'Geometry Service',
+  'Network Analysis Service', 'Web Map', 'Web Scene', 'Web Mapping Application', 'Dashboard',
+  'StoryMap', 'Web Experience', 'Hub Site Application', 'Hub Page',
+]
+
 const itemFilters: Record<string, string> = {
   deprecated: `i.deprecated`,
   never_modified: `i.never_modified`,
@@ -81,6 +88,9 @@ const itemFilters: Record<string, string> = {
   empty: `i.is_empty`,
   depends_on_empty: `i.depends_on_empty`,
   no_usage: `i.usage_30d = 0`,
+  not_working: `(i.broken_status = 'broken' or i.retirement in ('retired', 'contains retired'))`,
+  broken: `i.broken_status = 'broken'`,
+  retired: `i.retirement in ('retired', 'contains retired')`,
 }
 
 const itemSorts: Record<string, string> = {
@@ -209,9 +219,12 @@ app.get('/api/organizations/summary', requireAuth, asyncRoute(async (req, res) =
            count(i.dependency_count)::int as dependencies_read,
            count(i.is_empty)::int as empty_read,
            count(*) filter (where i.type = any($2))::int as empty_checkable,
-           count(i.usage_30d)::int as usage_read
+           count(i.usage_30d)::int as usage_read,
+           count(*) filter (where ${itemFilters.not_working})::int as not_working,
+           count(*) filter (where i.broken_status is not null and i.type = any($3))::int as working_read,
+           count(*) filter (where i.type = any($3))::int as working_checkable
          from v_items i where i.org_id = $1`,
-        [id, emptyCheckTypes],
+        [id, emptyCheckTypes, workingCheckTypes],
       ),
     ])
 
@@ -1049,7 +1062,7 @@ const userOperations = new Set([
   'delete_user_invitation',
 ])
 
-app.post('/api/users/operation', requireAuth, asyncRoute(async (req, res) => {
+app.post(['/api/users/operation', '/api/user-operations'], requireAuth, asyncRoute(async (req, res) => {
   const portalUrl = readPortalUrl(req.body?.portal_url)
   const password = req.body?.password
   const operation = req.body?.operation
@@ -1277,6 +1290,10 @@ app.get('/api/content', requireAuth, asyncRoute(async (req, res) => {
        i.is_empty,
        i.deprecated,
        i.owner_disabled,
+       i.url,
+       i.broken_status,
+       i.retirement,
+       i.broken_reasons,
        o.url as portal_url,
        arcgis.signed_in_username as arcgis_username,
        arcgis.is_admin as arcgis_is_admin
@@ -1297,6 +1314,102 @@ app.get('/api/content', requireAuth, asyncRoute(async (req, res) => {
     params,
   )
   res.json({ items: result.rows })
+}))
+
+app.get('/api/content/item', requireAuth, asyncRoute(async (req, res) => {
+  const orgId = String(req.query.org ?? '')
+  const itemId = String(req.query.item ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(orgId) || !itemId) {
+    res.status(400).json({ error: 'org and item are required.' })
+    return
+  }
+  const [item, check, uses, usedBy] = await Promise.all([
+    pool.query(
+      `select
+         (i.org_id::text || ':' || i.item_id) as id,
+         i.org_id::text as org_id,
+         i.item_id,
+         i.title,
+         i.type,
+         item_metadata.description,
+         item_metadata.snippet,
+         item_metadata.tags,
+         item_metadata.type_keywords,
+         item_metadata.thumbnail_url,
+         item_metadata.content_status,
+         item_metadata.num_comments,
+         item_metadata.num_ratings,
+         item_metadata.avg_rating::float as avg_rating,
+         i.owner_username,
+         i.access,
+         i.created_at,
+         i.modified_at,
+         i.views,
+         i.size_bytes::float as size_bytes,
+         i.completeness_score::float as completeness_score,
+         i.usage_30d,
+         i.share_count,
+         i.dependency_count,
+         i.referenced_count,
+         i.is_empty,
+         i.deprecated,
+         i.owner_disabled,
+         i.url,
+         i.broken_status,
+         i.retirement,
+         i.broken_reasons,
+         o.url as portal_url,
+         s.service_type,
+         s.service_url,
+         s.hosted as service_hosted,
+         s.referenced as service_referenced,
+         s.tiled as service_tiled,
+         arcgis.signed_in_username as arcgis_username,
+         arcgis.is_admin as arcgis_is_admin
+       from v_items i
+       join items item_metadata on item_metadata.org_id = i.org_id and item_metadata.item_id = i.item_id
+       join organizations o on o.org_id = i.org_id
+       left join item_services s on s.org_id = i.org_id and s.item_id = i.item_id
+       left join lateral (
+         select
+           signed_in_username,
+           (summary->>'full_view')::boolean as is_admin
+         from report_runs
+         where org_id = i.org_id and status = 'succeeded'
+         order by started_at desc
+         limit 1
+       ) arcgis on true
+       where i.org_id = $1 and i.item_id = $2`,
+      [orgId, itemId],
+    ),
+    pool.query(
+      `select ok, error, checked_at from item_checks
+       where org_id = $1 and item_id = $2 and check_name = 'dependencies'`,
+      [orgId, itemId],
+    ),
+    pool.query(
+      `select d.dependency_item_id as id, i.title, i.type, i.owner_username, i.is_empty,
+              (i.item_id is not null) as in_org
+       from item_dependencies d
+       left join items i on i.org_id = d.org_id and i.item_id = d.dependency_item_id
+       where d.org_id = $1 and d.item_id = $2
+       order by i.title nulls last, d.dependency_item_id`,
+      [orgId, itemId],
+    ),
+    pool.query(
+      `select i.item_id as id, i.title, i.type, i.owner_username, i.is_empty, true as in_org
+       from item_dependencies d
+       join items i on i.org_id = d.org_id and i.item_id = d.item_id
+       where d.org_id = $1 and d.dependency_item_id = $2
+       order by i.title`,
+      [orgId, itemId],
+    ),
+  ])
+  if (!item.rows[0]) {
+    res.status(404).json({ error: 'Item not found.' })
+    return
+  }
+  res.json({ item: item.rows[0], check: check.rows[0] ?? null, uses: uses.rows, usedBy: usedBy.rows })
 }))
 
 app.get('/api/content/dependencies', requireAuth, asyncRoute(async (req, res) => {

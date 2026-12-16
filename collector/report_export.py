@@ -51,7 +51,8 @@ GROUP_LIST = """
 ITEM_LIST = """
     select title, item_id, type, owner_username, access, created_at, modified_at, days_since_modified,
            views, round(size_bytes / 1048576.0, 2) as size_mb, completeness_score, content_status,
-           share_count, dependency_count, referenced_count, usage_30d, is_empty
+           share_count, dependency_count, referenced_count, usage_30d, is_empty,
+           broken_status, retirement, broken_reasons
     from v_items where org_id = %(org)s
 """
 
@@ -70,6 +71,7 @@ LABELS = {
     "views": "Views", "size_mb": "Size (MB)", "completeness_score": "Metadata score",
     "content_status": "Status", "share_count": "Shared with groups", "dependency_count": "Dependencies",
     "referenced_count": "Referenced by", "usage_30d": "Usage (30 days)", "is_empty": "Empty",
+    "broken_status": "Working", "retirement": "Retirement", "broken_reasons": "Why it does not work",
     "items": "Items", "type_pct": "% of items", "check_name": "Check", "error": "Error",
     "checked_at": "Checked",
 }

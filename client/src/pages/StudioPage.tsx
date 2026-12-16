@@ -12,6 +12,7 @@ import { api, useApi } from '../api'
 import { PAGE_SIZE, PageHeader, Pager } from '../components/ui'
 import { ProxyFields, proxyBody } from '../components/ProxyFields'
 import type { ConnectionRow, ContentRow, GroupRow, ListResponse, UserRow } from '../types'
+import { filterByUrl } from '../urlSearch'
 
 const SPLIT_KEY = 'migration.studio.split'
 const MIN = 10
@@ -1269,7 +1270,7 @@ function Side({
                     key={`items-${selected.portal_url}-${mode ?? 'none'}`}
                     plural="items"
                     path={`/content?portal=${encodeURIComponent(selected.portal_url)}`}
-                    placeholder="Search id, title, type, tags, type keywords, url, owner…"
+                    placeholder="Search title, owner, type, or paste a service URL…"
                     name={(row) => row.title}
                     detail={(row) => row.type}
                     searchText={(row) => [
@@ -1277,10 +1278,10 @@ function Side({
                       row.title,
                       row.type,
                       row.owner_username,
-                      row.url,
                       ...(row.tags ?? []),
                       ...(row.type_keywords ?? []),
                     ]}
+                    searchUrl={(row) => row.url}
                     mode={label === 'Source' ? mode : undefined}
                     picked={label === 'Source' ? picked : undefined}
                     onPicked={label === 'Source' ? onPicked : undefined}
@@ -1345,6 +1346,7 @@ function RecordList<T extends { id: string }>({
   name,
   detail,
   searchText,
+  searchUrl,
   mode,
   picked = [],
   onPicked,
@@ -1357,6 +1359,7 @@ function RecordList<T extends { id: string }>({
   name: (row: T) => string
   detail: (row: T) => string | null
   searchText: (row: T) => (string | null | undefined)[]
+  searchUrl?: (row: T) => string | null | undefined
   mode?: MigrateMode
   picked?: string[]
   onPicked?: (ids: string[]) => void
@@ -1369,11 +1372,14 @@ function RecordList<T extends { id: string }>({
   const { data, error, loading, reload } = useApi<ListResponse<T>>(path)
   const all = (data?.items ?? []).slice().sort((a, b) => name(a).localeCompare(name(b)))
   const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? all.filter((row) =>
-        searchText(row).some((value) => value != null && String(value).toLowerCase().includes(needle)),
-      )
-    : all
+  const byUrl = searchUrl && query.trim() ? filterByUrl(all, query, searchUrl) : null
+  const filtered = byUrl
+    ? byUrl
+    : needle
+      ? all.filter((row) =>
+          searchText(row).some((value) => value != null && String(value).toLowerCase().includes(needle)),
+        )
+      : all
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const current = Math.min(page, pageCount)
   const rows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)

@@ -44,6 +44,7 @@ create index if not exists collection_checks_run_idx on collection_checks (run_i
 --   never_logged_in  visible, and ArcGIS has no login
 --   active           last login within inactive_days
 --   inactive         last login older than inactive_days
+drop view if exists v_users;
 create or replace view v_users as
 select
   u.org_id,
@@ -86,6 +87,7 @@ left join lateral (
 where u.is_member;
 
 -- modified changes when the group itself is edited, not when items are shared into it.
+drop view if exists v_groups;
 create or replace view v_groups as
 select
   g.org_id,

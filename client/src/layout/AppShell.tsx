@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useSession } from '../auth/AuthProvider'
 import { Mark, NavIcon } from '../components/ui'
 import { initials } from '../format'
-import { navItems, navigation } from '../nav'
+import { groupChangeTabs, navItems, navigation } from '../nav'
 
 const STORAGE_KEY = 'migration.sidebar'
 
@@ -28,7 +28,7 @@ export function AppShell() {
         }`}
       >
         <Brand collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} />
-        <nav className={`flex-1 overflow-y-auto pb-4 ${collapsed ? 'px-2' : 'px-3'}`} aria-label="Primary">
+        <nav className={`sidebar-scroll flex-1 overflow-y-auto pb-4 ${collapsed ? 'px-2' : 'px-3'}`} aria-label="Primary">
           <NavLinks collapsed={collapsed} />
         </nav>
         <Account collapsed={collapsed} />
@@ -68,6 +68,11 @@ function Brand({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => vo
 }
 
 function NavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
+  const { pathname, search } = useLocation()
+  const onGroupTracking = pathname === '/changes/groups'
+  const requestedChange = new URLSearchParams(search).get('change') ?? ''
+  const selectedChange = groupChangeTabs.some((tab) => tab.value === requestedChange) ? requestedChange : ''
+
   return (
     <div>
       {navigation.map((section) => (
@@ -101,6 +106,30 @@ function NavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; 
                   <NavIcon name={item.icon} />
                   <span className={collapsed ? 'sr-only' : undefined}>{item.label}</span>
                 </NavLink>
+                {item.to === '/changes/groups' && onGroupTracking && !collapsed && (
+                  <ul className="mb-1 mt-0.5 space-y-0.5 border-l border-white/10 ml-5 pl-2" aria-label="Group change type">
+                    {groupChangeTabs.map((tab) => {
+                      const selected = selectedChange === tab.value
+                      const to = tab.value ? `/changes/groups?change=${tab.value}` : '/changes/groups'
+                      return (
+                        <li key={tab.value || 'all'}>
+                          <Link
+                            to={to}
+                            onClick={onNavigate}
+                            aria-current={selected ? 'page' : undefined}
+                            className={`block rounded-md px-2 py-1.5 text-[13px] ${
+                              selected
+                                ? 'bg-white/10 font-medium text-white'
+                                : 'text-sidebar-text/70 hover:bg-white/5 hover:text-white'
+                            }`}
+                          >
+                            {tab.label}
+                          </Link>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>

@@ -43,6 +43,28 @@ summary::-webkit-details-marker {
   display: none;
 }
 
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(157 206 198 / 0.45) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgb(157 206 198 / 0.4);
+  border-radius: 999px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: #9dcec6;
+}
+
 @keyframes wait-bar {
   0% {
     transform: translateX(-120%);

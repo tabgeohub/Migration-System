@@ -1,21 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, useApi } from '../api'
 import { PageHeader, Pager, PanelMessage, StatusPill } from '../components/ui'
 import { countLabel, formatWhen } from '../format'
+import { groupChangeTabs } from '../nav'
 import type { ConnectionRow, ListResponse } from '../types'
-
-const changeKinds = [
-  { value: '', label: 'All changes' },
-  { value: 'groupCreated', label: 'Created' },
-  { value: 'groupDeleted', label: 'Deleted' },
-  { value: 'detailsChanged', label: 'Details changed' },
-  { value: 'ownerChanged', label: 'Owner changed' },
-  { value: 'memberAdded', label: 'Member added' },
-  { value: 'memberRemoved', label: 'Member removed' },
-  { value: 'itemAdded', label: 'Item shared' },
-  { value: 'itemRemoved', label: 'Item unshared' },
-] as const
 
 const inventoryLabel: Record<string, string> = {
   verified: 'Group list verified',
@@ -78,23 +67,17 @@ function cellValue(value: unknown) {
 }
 
 function changeLabel(kind: string) {
-  return changeKinds.find((item) => item.value === kind)?.label ?? kind
+  return groupChangeTabs.find((item) => item.value === kind)?.label ?? kind
 }
 
 export function GroupTrackingPage() {
   const connections = useApi<ListResponse<ConnectionRow>>('/connections')
-  const portals = useMemo(() => {
-    const seen = new Map<string, string>()
-    for (const row of connections.data?.items ?? []) {
-      if (!seen.has(row.portal_url)) seen.set(row.portal_url, row.name)
-    }
-    return [...seen.entries()].map(([url, name]) => ({ url, name }))
-  }, [connections.data])
-
-  const [portal, setPortal] = useState('')
+  const portal = connections.data?.items[0]?.portal_url ?? ''
   const [from, setFrom] = useState(() => localDate(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000)))
   const [to, setTo] = useState(() => localDate(new Date()))
-  const [change, setChange] = useState('')
+  const [params] = useSearchParams()
+  const requested = params.get('change') ?? ''
+  const change = groupChangeTabs.some((item) => item.value === requested) ? requested : ''
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -104,10 +87,6 @@ export function GroupTrackingPage() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', [])
-
-  useEffect(() => {
-    if (!portal && portals[0]) setPortal(portals[0].url)
-  }, [portal, portals])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchInput.trim()), 300)
@@ -169,25 +148,14 @@ export function GroupTrackingPage() {
         <PanelMessage title="Connections could not be loaded" body={connections.error} onRetry={connections.reload} />
       )}
 
+      {!connections.loading && !connections.error && !portal && (
+        <PanelMessage title="No connection yet" body="Add a connection before group changes can be read." />
+      )}
+
       <form
-        className="mb-4 grid gap-3 rounded-xl border border-line bg-card p-4 md:grid-cols-5"
+        className="mb-4 grid gap-3 rounded-xl border border-line bg-card p-4 md:grid-cols-2"
         onSubmit={(event) => event.preventDefault()}
       >
-        <label className="block text-sm md:col-span-2">
-          <span className="text-muted">Portal</span>
-          <select
-            value={portal}
-            onChange={(event) => setPortal(event.target.value)}
-            className="mt-1.5 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"
-          >
-            {portals.length === 0 && <option value="">No saved connection</option>}
-            {portals.map((item) => (
-              <option key={item.url} value={item.url}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
         <label className="block text-sm">
           <span className="text-muted">From</span>
           <input
@@ -206,21 +174,7 @@ export function GroupTrackingPage() {
             className="mt-1.5 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"
           />
         </label>
-        <label className="block text-sm">
-          <span className="text-muted">Change</span>
-          <select
-            value={change}
-            onChange={(event) => setChange(event.target.value)}
-            className="mt-1.5 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"
-          >
-            {changeKinds.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-sm md:col-span-5">
+        <label className="block text-sm md:col-span-2">
           <span className="text-muted">Search</span>
           <input
             value={searchInput}

@@ -3,6 +3,7 @@ import { useApi } from '../api'
 import { PAGE_SIZE, PageHeader, Pager, PanelMessage } from '../components/ui'
 import { countLabel } from '../format'
 import type { ListResponse } from '../types'
+import { filterByUrl } from '../urlSearch'
 
 type Column<T> = {
   header: string
@@ -23,6 +24,7 @@ export function RecordPage<T extends { id: string }>({
   actions,
   searchPlaceholder,
   searchText,
+  searchUrl,
 }: {
   title: string
   description: string
@@ -35,6 +37,7 @@ export function RecordPage<T extends { id: string }>({
   actions?: ReactNode
   searchPlaceholder?: string
   searchText?: (row: T) => (string | null | undefined)[]
+  searchUrl?: (row: T) => string | null | undefined
 }) {
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
@@ -42,8 +45,10 @@ export function RecordPage<T extends { id: string }>({
   const result = useApi<ListResponse<T>>(path)
   const all = result.data?.items ?? []
   const needle = query.trim().toLowerCase()
-  const filtered =
-    searchText && needle
+  const byUrl = searchUrl && query.trim() ? filterByUrl(all, query, searchUrl) : null
+  const filtered = byUrl
+    ? byUrl
+    : searchText && needle
       ? all.filter((row) =>
           searchText(row).some((value) => value != null && String(value).toLowerCase().includes(needle)),
         )
