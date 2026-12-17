@@ -18,6 +18,7 @@ import { recoverRuns, runReport, runUserOperation, startCollection, UserOperatio
 import { databaseStatus, ensureOrganization, pool, prepareDatabase } from './db.js'
 import { env } from './env.js'
 import { identityStatus, prepareKeycloak } from './keycloak.js'
+import { bindPortalProxy, PortalReachError, portalFetch, requestProxy } from './proxy.js'
 import { prepareDeletionNotifications, sendDeletionNotifications } from './notifications.js'
 
 const app = express()
@@ -1272,11 +1273,14 @@ app.post(['/api/users/operation', '/api/user-operations'], requireAuth, asyncRou
     return
   }
 
+  const proxy = await loadConnectionProxy(portalUrl, connection.username)
   try {
     const result = await runUserOperation({
       portalUrl,
       username: connection.username,
       password,
+      httpProxy: proxy.http_proxy,
+      httpsProxy: proxy.https_proxy,
       operation,
       args,
     })
@@ -1667,6 +1671,8 @@ app.post('/api/content/delete', requireAuth, asyncRoute(async (req, res) => {
     return
   }
 
+  const deleteProxy = await loadConnectionProxy(portalUrl, org.username)
+  bindPortalProxy(requestProxy(deleteProxy.http_proxy, deleteProxy.https_proxy))
   const tokenKey = `${portalUrl.toLowerCase()}|${org.username.toLowerCase()}`
   try {
     let cached = deleteTokens.get(tokenKey)
@@ -1899,6 +1905,8 @@ app.post('/api/content/edit', requireAuth, asyncRoute(async (req, res) => {
     return
   }
 
+  const editProxy = await loadConnectionProxy(portalUrl, org.username)
+  bindPortalProxy(requestProxy(editProxy.http_proxy, editProxy.https_proxy))
   const tokenKey = `${portalUrl.toLowerCase()}|${org.username.toLowerCase()}`
   try {
     let cached = deleteTokens.get(tokenKey)
@@ -1942,7 +1950,7 @@ app.post('/api/content/edit', requireAuth, asyncRoute(async (req, res) => {
 
 app.get('/api/connections', requireAuth, asyncRoute(async (_req, res) => {
   const result = await pool.query(
-    `select id, name, kind, portal_url, username, status, created_at
+    `select id, name, kind, portal_url, username, http_proxy, https_proxy, status, created_at
      from connections
      order by created_at desc`,
   )
@@ -1965,6 +1973,14 @@ app.post('/api/connections', requireAuth, asyncRoute(async (req, res) => {
     `select name, kind from connections where portal_url = $1 limit 1`,
     [portalUrl],
   )
+  const proxy = readSubmittedProxy(req.body)
+  if ('error' in proxy) {
+    res.status(400).json({ error: proxy.error })
+    return
+  }
+  const httpProxy = proxy.present ? proxy.value.http : null
+  const httpsProxy = proxy.present ? proxy.value.https : null
+
   const portal = existing.rows[0]
   const name = portal?.name ?? new URL(portalUrl).hostname
   const kind = portal?.kind ?? 'portal'
@@ -1984,10 +2000,10 @@ app.post('/api/connections', requireAuth, asyncRoute(async (req, res) => {
   for (const [index, username] of usernames.entries()) {
     try {
       const result = await pool.query(
-        `insert into connections (name, kind, portal_url, username, status)
-         values ($1, $2, $3, $4, 'saved')
-         returning id, name, kind, portal_url, username, status, created_at`,
-        [name, kind, portalUrl, username],
+        `insert into connections (name, kind, portal_url, username, http_proxy, https_proxy, status)
+         values ($1, $2, $3, $4, $5, $6, 'saved')
+         returning id, name, kind, portal_url, username, http_proxy, https_proxy, status, created_at`,
+        [name, kind, portalUrl, username, httpProxy, httpsProxy],
       )
       created.push(result.rows[0])
     } catch (error) {
@@ -2024,8 +2040,15 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
     return
   }
 
-  const found = await pool.query<{ id: string; name: string; portal_url: string; username: string }>(
-    `select id, name, portal_url, username from connections where id = $1`,
+  const found = await pool.query<{
+    id: string
+    name: string
+    portal_url: string
+    username: string
+    http_proxy: string | null
+    https_proxy: string | null
+  }>(
+    `select id, name, portal_url, username, http_proxy, https_proxy from connections where id = $1`,
     [id],
   )
   const row = found.rows[0]
@@ -2038,6 +2061,15 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
     return
   }
 
+  const submittedProxy = readSubmittedProxy(req.body)
+  if ('error' in submittedProxy) {
+    res.status(400).json({ error: submittedProxy.error })
+    return
+  }
+  const httpProxy = submittedProxy.present ? submittedProxy.value.http : row.http_proxy
+  const httpsProxy = submittedProxy.present ? submittedProxy.value.https : row.https_proxy
+  bindPortalProxy(requestProxy(httpProxy, httpsProxy))
+
   try {
     await generatePortalToken(row.portal_url, row.username, password)
   } catch (error) {
@@ -2046,7 +2078,10 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
     return
   }
 
-  await pool.query(`update connections set status = 'connected' where id = $1`, [row.id])
+  await pool.query(
+    `update connections set status = 'connected', http_proxy = $2, https_proxy = $3 where id = $1`,
+    [row.id, httpProxy, httpsProxy],
+  )
   await pool.query(
     `insert into activity_events (actor, action, target) values ($1, 'connected', $2)`,
     [req.auth?.username ?? 'operator', row.portal_url],
@@ -2072,6 +2107,8 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
       portalUrl: row.portal_url,
       username: row.username,
       password,
+      httpProxy,
+      httpsProxy,
       actor: req.auth?.username ?? 'operator',
     })
   } catch (error) {
@@ -2120,6 +2157,49 @@ if (!env.authDisabled) {
 function asyncRoute(handler: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
     handler(req, res).catch(next)
+  }
+}
+
+async function loadConnectionProxy(portalUrl: string, username: string) {
+  const result = await pool.query<{ http_proxy: string | null; https_proxy: string | null }>(
+    `select http_proxy, https_proxy
+     from connections
+     where portal_url = $1
+     order by (lower(username) = lower($2)) desc,
+              (http_proxy is not null or https_proxy is not null) desc,
+              created_at desc
+     limit 1`,
+    [portalUrl, username],
+  )
+  return result.rows[0] ?? { http_proxy: null, https_proxy: null }
+}
+
+function readSubmittedProxy(body: unknown):
+  | { error: string }
+  | { present: false }
+  | { present: true; value: { http: string | null; https: string | null } } {
+  if (!isRecord(body) || !('use_proxy' in body)) return { present: false }
+  if (body.use_proxy === false) return { present: true, value: { http: null, https: null } }
+  if (body.use_proxy !== true) return { error: 'Choose whether to use a proxy.' }
+  const http = readProxyUrl(body.http_proxy)
+  const https = readProxyUrl(body.https_proxy)
+  if (http === undefined || https === undefined) return { error: 'Enter a valid http or https proxy URL.' }
+  if (!http && !https) return { error: 'Enter a proxy URL.' }
+  return { present: true, value: { http, https } }
+}
+
+function readProxyUrl(value: unknown): string | null | undefined {
+  if (value == null || value === '') return null
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  if (!text) return null
+  if (text.length > 500) return undefined
+  try {
+    const url = new URL(text)
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return undefined
+    return url.toString()
+  } catch {
+    return undefined
   }
 }
 
@@ -2332,18 +2412,19 @@ async function generatePortalToken(
     f: 'json',
   })
 
-  let response: globalThis.Response
+  let response: { ok: boolean; status: number; json: () => Promise<unknown> }
   try {
-    response = await fetch(tokenEndpoint(portalUrl), {
+    response = await portalFetch(tokenEndpoint(portalUrl), {
       method: 'POST',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body,
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(20000),
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof PortalReachError) throw error
     throw new Error('The portal did not respond.')
   }
 

@@ -159,7 +159,10 @@ def main():
         if not all(isinstance(value, str) and value for value in (portal_url, username, password, operation)):
             raise ValueError("The portal URL, ArcGIS username, password, and operation are required.")
 
-        gis = connect_with(portal_url, username, password)
+        gis = connect_with(portal_url, username, password, {
+            "http": job.get("http_proxy"),
+            "https": job.get("https_proxy"),
+        })
         result = _operation(gis, operation, job.get("args", {}))
         print(json.dumps(_jsonable(result), ensure_ascii=True, separators=(",", ":")))
     except Exception as exc:

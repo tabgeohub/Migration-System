@@ -53,16 +53,27 @@ def connect():
     return gis
 
 
+def _proxy(http_proxy, https_proxy):
+    http_proxy = http_proxy.strip() if isinstance(http_proxy, str) else ""
+    https_proxy = https_proxy.strip() if isinstance(https_proxy, str) else ""
+    if not http_proxy and not https_proxy:
+        return None
+    return {"http": http_proxy or https_proxy, "https": https_proxy or http_proxy}
+
+
 # Sign in with credentials passed in by the console, not read from .env.
-def connect_with(url, username, password):
+def connect_with(url, username, password, proxy=None):
     import warnings
 
     warnings.filterwarnings("ignore")
     from arcgis.auth._error import ArcGISLoginError
     from arcgis.gis import GIS
 
+    proxies = None
+    if isinstance(proxy, dict):
+        proxies = _proxy(proxy.get("http"), proxy.get("https"))
     try:
-        gis = GIS(url, username, password)
+        gis = GIS(url, username, password, proxy=proxies) if proxies else GIS(url, username, password)
     except ArcGISLoginError as exc:
         raise ArcGISAuthenticationError("Sign-in failed for this portal.") from exc
     except ValueError as exc:

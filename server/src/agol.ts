@@ -1,3 +1,5 @@
+import { PortalReachError, portalFetch } from './proxy.js'
+
 export class ExpiredTokenError extends Error {}
 
 export type LiveItem = {
@@ -448,15 +450,24 @@ function isExpiredToken(code: unknown) {
   return code === 498 || code === 499
 }
 
+function headerRecord(headers: HeadersInit | undefined): Record<string, string> {
+  if (!headers) return {}
+  if (headers instanceof Headers) return Object.fromEntries(headers.entries())
+  if (Array.isArray(headers)) return Object.fromEntries(headers)
+  return headers
+}
+
 async function portalJson(url: string, init?: RequestInit, timeoutMs = 15000) {
-  let response: Response
+  let response: { ok: boolean; status: number; json: () => Promise<unknown> }
   try {
-    response = await fetch(url, {
-      ...init,
+    response = await portalFetch(url, {
+      method: init?.method,
+      body: init?.body,
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: 'application/json', ...init?.headers },
+      headers: { Accept: 'application/json', ...headerRecord(init?.headers) },
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof PortalReachError) throw error
     throw new Error('The portal did not respond.')
   }
   const json = await response.json().catch(() => {

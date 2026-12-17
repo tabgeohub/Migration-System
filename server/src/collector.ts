@@ -15,6 +15,8 @@ type Job = {
   portalUrl: string
   username: string
   password: string
+  httpProxy: string | null
+  httpsProxy: string | null
   actor: string
 }
 
@@ -22,6 +24,8 @@ export type UserOperationJob = {
   portalUrl: string
   username: string
   password: string
+  httpProxy: string | null
+  httpsProxy: string | null
   operation: string
   args: Record<string, unknown>
 }
@@ -125,6 +129,8 @@ export async function startCollection(job: Job) {
     portal_url: job.portalUrl,
     username: job.username,
     password: job.password,
+    http_proxy: job.httpProxy,
+    https_proxy: job.httpsProxy,
   }))
 
   return runId
@@ -229,6 +235,8 @@ export function runUserOperation(job: UserOperationJob): Promise<unknown> {
       portal_url: job.portalUrl,
       username: job.username,
       password: job.password,
+      http_proxy: job.httpProxy,
+      https_proxy: job.httpsProxy,
       operation: job.operation,
       args: job.args,
     }))

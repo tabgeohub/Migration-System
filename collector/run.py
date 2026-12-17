@@ -79,7 +79,10 @@ def main():
 
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
         try:
-            gis = connect_with(job["portal_url"], job["username"], job["password"])
+            gis = connect_with(job["portal_url"], job["username"], job["password"], {
+                "http": job.get("http_proxy"),
+                "https": job.get("https_proxy"),
+            })
             log("signed in")
             report = collect(gis, _item_cache(db, org_id), _license_previous(db, org_id))
             log("saving")
