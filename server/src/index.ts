@@ -731,6 +731,168 @@ app.get('/api/organizations/change-tracking/events', requireAuth, asyncRoute(asy
   })
 }))
 
+const licenseViews = ['changes', 'unused', 'disabled', 'totals'] as const
+
+const licenseViewSql: Record<(typeof licenseViews)[number], { table: string; columns: string; order: string; dated: boolean }> = {
+  changes: {
+    table: 'license_changes',
+    columns: 'change_id, username, kind, app, item, change, old_value, new_value, source, reason, found_at',
+    order: 'found_at desc, username, change_id',
+    dated: true,
+  },
+  unused: {
+    table: 'license_unused',
+    columns: 'username, kind, app, item, usage, last_login, first_seen, offline, disabled',
+    order: 'username, kind, app, item',
+    dated: false,
+  },
+  disabled: {
+    table: 'license_disabled',
+    columns: 'username, user_type, licenses',
+    order: 'username',
+    dated: false,
+  },
+  totals: {
+    table: 'license_totals',
+    columns: 'kind, app, item, total, assigned, available',
+    order: 'kind, app, item',
+    dated: false,
+  },
+}
+
+const licenseSearchColumns: Record<(typeof licenseViews)[number], string[]> = {
+  changes: ['username', 'kind', 'app', 'item', 'change', 'old_value', 'new_value', 'source', 'reason'],
+  unused: ['username', 'kind', 'app', 'item', 'usage', 'last_login'],
+  disabled: ['username', 'user_type', 'licenses'],
+  totals: ['kind', 'app', 'item'],
+}
+
+function licenseLikePattern(value: string) {
+  return `%${value.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+}
+
+app.get('/api/organizations/license-tracking', requireAuth, asyncRoute(async (req, res) => {
+  const portal = readSingleQueryString(req.query.portal)
+  const requested = readSingleQueryString(req.query.view) ?? 'changes'
+  if (!portal || !readPortalUrl(portal) || !licenseViews.includes(requested as (typeof licenseViews)[number])) {
+    res.status(400).json({ error: 'A portal and a view of changes, unused, disabled, or totals are required.' })
+    return
+  }
+  const view = requested as (typeof licenseViews)[number]
+  const spec = licenseViewSql[view]
+
+  const from = readSingleQueryString(req.query.from)
+  const to = readSingleQueryString(req.query.to)
+  const timezone = readSingleQueryString(req.query.timezone)
+  if (spec.dated && (!from || !to || !timezone || !isValidDate(from) || !isValidDate(to) ||
+      from > to || !(await isValidTimezone(timezone)))) {
+    res.status(400).json({ error: 'Valid from/to dates and a timezone are required for license changes.' })
+    return
+  }
+
+  const searchValue = req.query.search === undefined ? '' : readSingleQueryString(req.query.search)
+  if (searchValue === null || searchValue.length > 200) {
+    res.status(400).json({ error: 'search must be a string of at most 200 characters.' })
+    return
+  }
+  const page = readPositiveInteger(req.query.page, 1, 1_000_000)
+  const pageSize = readPositiveInteger(req.query.pageSize, 50, 100)
+  if (page === null || pageSize === null || !Number.isSafeInteger((page - 1) * pageSize)) {
+    res.status(400).json({ error: 'page and pageSize must be valid positive integers (pageSize max 100).' })
+    return
+  }
+
+  const org = await findOrg(portal)
+  if (!org) {
+    res.status(404).json({ error: 'Nothing collected for this portal yet.' })
+    return
+  }
+
+  const snapshot = await pool.query<{ taken_at: Date | null; problems: unknown }>(
+    'select taken_at, problems from license_snapshots where org_id = $1',
+    [org.org_id],
+  )
+  const pattern = searchValue.trim() ? licenseLikePattern(searchValue.trim()) : null
+  const search = licenseSearchColumns[view].map((column) => `${column} ilike $2 escape '\\'`).join(' or ')
+  const countDate = spec.dated
+    ? `and found_at >= $3::date::timestamp at time zone $5
+       and found_at < ($4::date + 1)::timestamp at time zone $5`
+    : ''
+  const listDate = spec.dated
+    ? `and found_at >= $5::date::timestamp at time zone $7
+       and found_at < ($6::date + 1)::timestamp at time zone $7`
+    : ''
+  const countWhere = `org_id = $1 and ($2::text is null or ${search}) ${countDate}`
+  const listWhere = `org_id = $1 and ($2::text is null or ${search}) ${listDate}`
+  const [counted, listed] = await Promise.all([
+    pool.query<{ total_count: string }>(
+      `select count(*)::text as total_count from ${spec.table} where ${countWhere}`,
+      spec.dated ? [org.org_id, pattern, from, to, timezone] : [org.org_id, pattern],
+    ),
+    pool.query<Record<string, unknown>>(
+      `select ${spec.columns} from ${spec.table} where ${listWhere} order by ${spec.order} limit $3 offset $4`,
+      spec.dated
+        ? [org.org_id, pattern, pageSize, (page - 1) * pageSize, from, to, timezone]
+        : [org.org_id, pattern, pageSize, (page - 1) * pageSize],
+    ),
+  ])
+  const total = Number(counted.rows[0]?.total_count ?? 0)
+  if (!Number.isSafeInteger(total)) {
+    throw new Error('License tracking count exceeds the supported integer range.')
+  }
+  const problems = snapshot.rows[0]?.problems
+  res.json({
+    organization: { id: org.org_id, name: org.name },
+    takenAt: snapshot.rows[0]?.taken_at ?? null,
+    problems: Array.isArray(problems) ? problems.filter((item): item is string => typeof item === 'string') : [],
+    view,
+    rows: listed.rows.map((row) => licenseRow(view, row)),
+    pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+  })
+}))
+
+function licenseRow(view: (typeof licenseViews)[number], row: Record<string, unknown>) {
+  if (view === 'changes') {
+    return {
+      id: row.change_id,
+      username: row.username,
+      kind: row.kind,
+      app: row.app,
+      item: row.item,
+      change: row.change,
+      oldValue: row.old_value,
+      newValue: row.new_value,
+      source: row.source,
+      reason: row.reason,
+      foundAt: row.found_at,
+    }
+  }
+  if (view === 'unused') {
+    return {
+      username: row.username,
+      kind: row.kind,
+      app: row.app,
+      item: row.item,
+      usage: row.usage,
+      lastLogin: row.last_login,
+      firstSeen: row.first_seen,
+      offline: row.offline,
+      disabled: row.disabled,
+    }
+  }
+  if (view === 'disabled') {
+    return { username: row.username, userType: row.user_type, licenses: row.licenses }
+  }
+  return {
+    kind: row.kind,
+    app: row.app,
+    item: row.item,
+    total: row.total,
+    assigned: row.assigned,
+    available: row.available,
+  }
+}
+
 app.get('/api/organizations/change-tracking/runs', requireAuth, asyncRoute(async (req, res) => {
   const portal = readSingleQueryString(req.query.portal)
   const from = readSingleQueryString(req.query.from)

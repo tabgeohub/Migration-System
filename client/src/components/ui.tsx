@@ -187,6 +187,13 @@ const iconPaths: Record<IconName, ReactNode> = {
       <path d="M9.2 12h5.6" />
     </>
   ),
+  licenses: (
+    <>
+      <rect x="4" y="6" width="16" height="12" rx="2" />
+      <path d="M8 12h4.5" />
+      <path d="M15.2 11.2v1.6" />
+    </>
+  ),
   settings: (
     <>
       <path d="M4 8h9" />

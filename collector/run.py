@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agol import broken_items, content, item_details, members, organization, people, usage
+from agol import broken_items, content, item_details, license_tracking, members, organization, people, usage
 from agol.connect import connect_with, log, safely
 from agol.groups import _all as all_group_rows, group_total
 from agol.report import _blocked, _plain
@@ -81,7 +81,7 @@ def main():
         try:
             gis = connect_with(job["portal_url"], job["username"], job["password"])
             log("signed in")
-            report = collect(gis, _item_cache(db, org_id))
+            report = collect(gis, _item_cache(db, org_id), _license_previous(db, org_id))
             log("saving")
             with db.transaction():
                 summary = store(db, org_id, run_id, report)
@@ -94,7 +94,7 @@ def main():
 
 
 # Run every script section. A failed section becomes its error text, not a crash.
-def collect(gis, item_cache):
+def collect(gis, item_cache, license_previous=None):
     me = gis.users.me
     search_stats = {}
 
@@ -177,6 +177,11 @@ def collect(gis, item_cache):
         report["item_details"] = "Items could not be listed."
         report["working"] = "Items could not be listed."
 
+    report["license_tracking"] = run(
+        "license tracking",
+        lambda: license_tracking.collect(gis, license_previous),
+    )
+
     gaps = []
     for section, value in report.items():
         if isinstance(value, str):
@@ -209,6 +214,14 @@ def collect(gis, item_cache):
             first = next(iter(working["failed"].values()))
             gaps.append({"section": "working",
                          "error": f"{len(working['failed'])} items could not be checked. First error: {first}"})
+    tracking = report.get("license_tracking")
+    if isinstance(tracking, dict):
+        problems = (tracking.get("snapshot") or {}).get("problems") or []
+        if problems:
+            gaps.append({
+                "section": "license_tracking",
+                "error": f"{len(problems)} license reads need attention. First: {problems[0]}",
+            })
     report["gaps"] = gaps
 
     report["profile_read"] = isinstance(report["profile"], dict)
@@ -301,6 +314,9 @@ def store(db, org_id, run_id, r):
         _credits(db, org_id, run_id, r["credits"], now)
     if isinstance(r["storage"], dict):
         _storage(db, org_id, run_id, r["storage"], now)
+
+    if isinstance(r.get("license_tracking"), dict):
+        summary["license_tracking"] = _license_tracking(db, org_id, r["license_tracking"])
 
     tracking_started, changes = _track(db, org_id, run_id, r, now, known_labels)
     summary["tracking_started"] = tracking_started
@@ -859,6 +875,106 @@ def _working(db, org_id, rows, result, now):
         + [(org_id, key, modified[key], now, False, error) for key, error in failed.items()],
     )
     return {"read": len(done), "failed": len(failed), "left": result["left"]}
+
+
+def _license_previous(db, org_id):
+    row = db.execute("select payload from license_snapshots where org_id = %s", (org_id,)).fetchone()
+    payload = row[0] if row else None
+    return payload if isinstance(payload, dict) else None
+
+
+def _text(value):
+    if value is None:
+        return None
+    return str(value)
+
+
+def _whole(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _license_tracking(db, org_id, result):
+    snapshot = result.get("snapshot") if isinstance(result.get("snapshot"), dict) else None
+    if not snapshot or not snapshot.get("taken_at"):
+        return {"saved": False}
+    db.execute(
+        """insert into license_snapshots (org_id, taken_at, problems, payload)
+           values (%s, %s, %s, %s)
+           on conflict (org_id) do update set
+             taken_at = excluded.taken_at, problems = excluded.problems, payload = excluded.payload""",
+        (org_id, snapshot["taken_at"], Jsonb(snapshot.get("problems") or []), Jsonb(snapshot)),
+    )
+
+    changes = [row for row in result.get("changes") or [] if isinstance(row, dict) and row.get("username")]
+    if changes:
+        db.cursor().executemany(
+            """insert into license_changes
+                 (org_id, username, kind, app, item, change, old_value, new_value, source, reason, found_at)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            [(
+                org_id, row["username"], row.get("kind") or "", row.get("app") or "", row.get("item") or "",
+                row.get("change") or "", _text(row.get("old")), _text(row.get("new")),
+                row.get("source") or "", row.get("reason") or "", row.get("found_at") or snapshot["taken_at"],
+            ) for row in changes],
+        )
+
+    db.execute("delete from license_unused where org_id = %s", (org_id,))
+    unused = [row for row in result.get("unused") or [] if isinstance(row, dict) and row.get("username")]
+    if unused:
+        db.cursor().executemany(
+            """insert into license_unused
+                 (org_id, username, kind, app, item, usage, last_login, first_seen, offline, disabled)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               on conflict (org_id, username, kind, app, item) do update set
+                 usage = excluded.usage, last_login = excluded.last_login, first_seen = excluded.first_seen,
+                 offline = excluded.offline, disabled = excluded.disabled""",
+            [(
+                org_id, row["username"], row.get("kind") or "", row.get("app") or "", row.get("item") or "",
+                row.get("usage") or "", _text(row.get("last_login")), _text(row.get("first_seen")),
+                bool(row.get("offline")), row.get("disabled") if isinstance(row.get("disabled"), bool) else None,
+            ) for row in unused],
+        )
+
+    db.execute("delete from license_disabled where org_id = %s", (org_id,))
+    disabled = [row for row in result.get("disabled") or [] if isinstance(row, dict) and row.get("username")]
+    if disabled:
+        db.cursor().executemany(
+            """insert into license_disabled (org_id, username, user_type, licenses)
+               values (%s, %s, %s, %s)
+               on conflict (org_id, username) do update set
+                 user_type = excluded.user_type, licenses = excluded.licenses""",
+            [(
+                org_id, row["username"], _text(row.get("user_type")),
+                "; ".join(str(item) for item in row.get("licenses") or []),
+            ) for row in disabled],
+        )
+
+    db.execute("delete from license_totals where org_id = %s", (org_id,))
+    totals = [row for row in result.get("totals") or [] if isinstance(row, dict)]
+    if totals:
+        db.cursor().executemany(
+            """insert into license_totals (org_id, kind, app, item, total, assigned, available)
+               values (%s, %s, %s, %s, %s, %s, %s)
+               on conflict (org_id, kind, app, item) do update set
+                 total = excluded.total, assigned = excluded.assigned, available = excluded.available""",
+            [(
+                org_id, row.get("kind") or "", row.get("app") or "", _text(row.get("item")) or "",
+                _whole(row.get("total")), int(row.get("assigned") or 0), _whole(row.get("available")),
+            ) for row in totals],
+        )
+    return {
+        "users": len((snapshot.get("users") or {})),
+        "changes": len(changes),
+        "unused": len(unused),
+        "disabled": len(disabled),
+        "problems": len(snapshot.get("problems") or []),
+    }
 
 
 # (license_id, name, kind, assigned) rows, and the kinds that were readable this run.

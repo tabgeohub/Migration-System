@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useSession } from '../auth/AuthProvider'
 import { Mark, NavIcon } from '../components/ui'
 import { initials } from '../format'
-import { groupChangeTabs, navItems, navigation } from '../nav'
+import { groupChangeTabs, licenseViewTabs, navItems, navigation } from '../nav'
 
 const STORAGE_KEY = 'migration.sidebar'
 
@@ -70,8 +70,11 @@ function Brand({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => vo
 function NavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const { pathname, search } = useLocation()
   const onGroupTracking = pathname === '/changes/groups'
+  const onLicenseTracking = pathname === '/changes/licenses'
   const requestedChange = new URLSearchParams(search).get('change') ?? ''
   const selectedChange = groupChangeTabs.some((tab) => tab.value === requestedChange) ? requestedChange : ''
+  const requestedView = new URLSearchParams(search).get('view') ?? 'changes'
+  const selectedView = licenseViewTabs.some((tab) => tab.value === requestedView) ? requestedView : 'changes'
 
   return (
     <div>
@@ -113,6 +116,30 @@ function NavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; 
                       const to = tab.value ? `/changes/groups?change=${tab.value}` : '/changes/groups'
                       return (
                         <li key={tab.value || 'all'}>
+                          <Link
+                            to={to}
+                            onClick={onNavigate}
+                            aria-current={selected ? 'page' : undefined}
+                            className={`block rounded-md px-2 py-1.5 text-[13px] ${
+                              selected
+                                ? 'bg-white/10 font-medium text-white'
+                                : 'text-sidebar-text/70 hover:bg-white/5 hover:text-white'
+                            }`}
+                          >
+                            {tab.label}
+                          </Link>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+                {item.to === '/changes/licenses' && onLicenseTracking && !collapsed && (
+                  <ul className="mb-1 mt-0.5 space-y-0.5 border-l border-white/10 ml-5 pl-2" aria-label="License tracking view">
+                    {licenseViewTabs.map((tab) => {
+                      const selected = selectedView === tab.value
+                      const to = tab.value === 'changes' ? '/changes/licenses' : `/changes/licenses?view=${tab.value}`
+                      return (
+                        <li key={tab.value}>
                           <Link
                             to={to}
                             onClick={onNavigate}

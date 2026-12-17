@@ -1,6 +1,7 @@
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { useAuthReady, useOptionalSession } from './auth/AuthProvider'
 import { AppShell } from './layout/AppShell'
+import { LicenseTrackingPage } from './pages/LicenseTrackingPage'
 import { ContentTrackingPage, GroupTrackingPage, UserTrackingPage } from './pages/TrackingPages'
 import { GroupDetailPage } from './pages/GroupDetailPage'
 import { ItemViewPage } from './pages/ItemViewPage'
@@ -40,6 +41,7 @@ export function App() {
           <Route path="/changes/users" element={<UserTrackingPage />} />
           <Route path="/changes/groups" element={<GroupTrackingPage />} />
           <Route path="/changes/content" element={<ContentTrackingPage />} />
+          <Route path="/changes/licenses" element={<LicenseTrackingPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/connections" element={<ConnectionsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

@@ -9,6 +9,7 @@ export type IconName =
   | 'history'
   | 'connections'
   | 'settings'
+  | 'licenses'
 
 export type NavItem = {
   label: string
@@ -45,6 +46,7 @@ export const navigation: NavSection[] = [
       { label: 'Users tracking', to: '/changes/users', icon: 'users' },
       { label: 'Groups tracking', to: '/changes/groups', icon: 'groups' },
       { label: 'Content tracking', to: '/changes/content', icon: 'content' },
+      { label: 'License tracking', to: '/changes/licenses', icon: 'licenses' },
     ],
   },
   {
@@ -68,4 +70,11 @@ export const groupChangeTabs = [
   { value: 'memberRemoved', label: 'Member removed' },
   { value: 'itemAdded', label: 'Item shared' },
   { value: 'itemRemoved', label: 'Item unshared' },
+] as const
+
+export const licenseViewTabs = [
+  { value: 'changes', label: 'Changes' },
+  { value: 'unused', label: 'Unused' },
+  { value: 'disabled', label: 'Disabled' },
+  { value: 'totals', label: 'Totals' },
 ] as const
