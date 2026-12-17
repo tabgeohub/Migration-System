@@ -18,7 +18,7 @@ import { recoverRuns, runReport, runUserOperation, startCollection, UserOperatio
 import { databaseStatus, ensureOrganization, pool, prepareDatabase } from './db.js'
 import { env } from './env.js'
 import { identityStatus, prepareKeycloak } from './keycloak.js'
-import { bindPortalProxy, PortalReachError, portalFetch, requestProxy } from './proxy.js'
+import { bindPortalProxy, PortalReachError, portalFetch, portalProxyUsed } from './proxy.js'
 import { prepareDeletionNotifications, sendDeletionNotifications } from './notifications.js'
 
 const app = express()
@@ -1672,7 +1672,7 @@ app.post('/api/content/delete', requireAuth, asyncRoute(async (req, res) => {
   }
 
   const deleteProxy = await loadConnectionProxy(portalUrl, org.username)
-  bindPortalProxy(requestProxy(deleteProxy.http_proxy, deleteProxy.https_proxy))
+  bindPortalProxy(deleteProxy.http_proxy, deleteProxy.https_proxy)
   const tokenKey = `${portalUrl.toLowerCase()}|${org.username.toLowerCase()}`
   try {
     let cached = deleteTokens.get(tokenKey)
@@ -1906,7 +1906,7 @@ app.post('/api/content/edit', requireAuth, asyncRoute(async (req, res) => {
   }
 
   const editProxy = await loadConnectionProxy(portalUrl, org.username)
-  bindPortalProxy(requestProxy(editProxy.http_proxy, editProxy.https_proxy))
+  bindPortalProxy(editProxy.http_proxy, editProxy.https_proxy)
   const tokenKey = `${portalUrl.toLowerCase()}|${org.username.toLowerCase()}`
   try {
     let cached = deleteTokens.get(tokenKey)
@@ -2068,7 +2068,7 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
   }
   const httpProxy = submittedProxy.present ? submittedProxy.value.http : row.http_proxy
   const httpsProxy = submittedProxy.present ? submittedProxy.value.https : row.https_proxy
-  bindPortalProxy(requestProxy(httpProxy, httpsProxy))
+  bindPortalProxy(httpProxy, httpsProxy)
 
   try {
     await generatePortalToken(row.portal_url, row.username, password)
@@ -2078,9 +2078,12 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
     return
   }
 
+  const usedProxy = portalProxyUsed()
+  const savedHttp = usedProxy ?? httpProxy
+  const savedHttps = usedProxy ?? httpsProxy
   await pool.query(
     `update connections set status = 'connected', http_proxy = $2, https_proxy = $3 where id = $1`,
-    [row.id, httpProxy, httpsProxy],
+    [row.id, savedHttp, savedHttps],
   )
   await pool.query(
     `insert into activity_events (actor, action, target) values ($1, 'connected', $2)`,
@@ -2107,8 +2110,8 @@ app.post('/api/connections/:id/connect', requireAuth, asyncRoute(async (req, res
       portalUrl: row.portal_url,
       username: row.username,
       password,
-      httpProxy,
-      httpsProxy,
+      httpProxy: savedHttp,
+      httpsProxy: savedHttps,
       actor: req.auth?.username ?? 'operator',
     })
   } catch (error) {
@@ -2197,7 +2200,7 @@ function readProxyUrl(value: unknown): string | null | undefined {
   try {
     const url = new URL(text)
     if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return undefined
-    return url.toString()
+    return url.href.replace(/\/$/, '')
   } catch {
     return undefined
   }
